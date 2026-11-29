@@ -218,13 +218,18 @@ export class LiveSource {
     this.terminal.delete(sessionId);
   }
 
-  private own(peer: number, sessionId: string): void {
+  // Returns true when this peer becomes the owner of a session the bridge did
+  // not know yet, so the caller can report its provenance after the event that
+  // created the session has been ingested.
+  private own(peer: number, sessionId: string): boolean {
     let sessions = this.sessionsByPeer.get(peer);
     if (sessions === undefined) {
       sessions = new Set<string>();
       this.sessionsByPeer.set(peer, sessions);
     }
-    if (sessions.has(sessionId)) return;
+    if (sessions.has(sessionId)) {
+      return false;
+    }
     if (sessions.size >= MAX_SESSIONS_PER_PEER) {
       // Prefer evicting an already finished session; closing a running one
       // would be a lie to the user. If every session is running, evict the
@@ -238,15 +243,7 @@ export class LiveSource {
     }
     sessions.add(sessionId);
     this.owners.set(sessionId, peer);
-    // Provenance for the registry only: client type and peer id never reach the
-    // device. The plugin app name is already bounded by the IPC parser.
-    this.options.bridge.ingest({
-      kind: 'session.peer',
-      sessionId,
-      at: Date.now(),
-      client: this.peers.get(peer)?.hello.app ?? null,
-      peer,
-    });
+    return true;
   }
 
   private aliasFor(name: string): string {
@@ -311,7 +308,7 @@ export class LiveSource {
         this.options.logger.warn('session owned by another peer, dropped');
         return;
       }
-      this.own(peer, sessionId);
+      const newlyOwned = this.own(peer, sessionId);
       if (
         event.kind === 'execution.succeeded' ||
         event.kind === 'execution.failed' ||
@@ -321,6 +318,20 @@ export class LiveSource {
       } else if (event.kind === 'execution.started' || event.kind === 'phase') {
         this.terminal.delete(sessionId);
       }
+      this.options.bridge.ingest(event);
+      if (newlyOwned) {
+        // Provenance for the registry only: client type and peer id never reach
+        // the device. Sent after the event so the session exists in the
+        // registry, otherwise a first session would stay unattributed.
+        this.options.bridge.ingest({
+          kind: 'session.peer',
+          sessionId,
+          at: Date.now(),
+          client: this.peers.get(peer)?.hello.app ?? null,
+          peer,
+        });
+      }
+      return;
     }
 
     this.options.bridge.ingest(event);

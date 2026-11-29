@@ -275,6 +275,11 @@ test('live source aliases mcp names and detaches sessions when the plugin leaves
     assert.ok(mcp !== undefined);
     assert.ok(!JSON.stringify(mcp).includes('private-server'));
     assert.ok(events.some((event) => event.kind === 'session.started'));
+    // Provenance is reported after the session exists, for diagnostics only.
+    const peer = events.find((event) => event.kind === 'session.peer');
+    assert.equal(peer?.sessionId, 'ses_1');
+    assert.equal((peer as { client?: string } | undefined)?.client, 'cli');
+    assert.equal((peer as { peer?: number } | undefined)?.peer, 1);
 
     await live.stop();
     assert.ok(events.some((event) => event.kind === 'opencode.offline'));
