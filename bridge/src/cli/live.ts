@@ -66,6 +66,14 @@ try {
   bridge.onStatus = (status) => logger.info(`bridge ${status}`);
   bridge.onState = (state) => logger.info(`state ${describeState(state)}`);
   bridge.onMcpStatus = (mcp) => logger.info(`mcp online=${mcp.online} total=${mcp.total} source=${mcp.source}`);
+  // One line per window that actually changes. It carries the same aliases and
+  // counts the device receives, never a session id or a payload.
+  bridge.onSessions = (sessions) => {
+    const focus = sessions.list[sessions.focus]?.a ?? '--';
+    logger.info(
+      `sessions mode=${sessions.mode} total=${sessions.total} active=${sessions.active} clients=${sessions.clients} focus=${focus}`,
+    );
+  };
   bridge.onInteraction = (gesture, screen) => logger.info(`interaction gesture=${gesture} screen=${screen}`);
   for (const event of pending.splice(0)) bridge.ingest(event);
   await bridge.start();

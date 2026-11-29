@@ -110,3 +110,72 @@ panel measurement.
   campaign was run.
 - Windows named pipes were not native-tested; this feature adds no transport code.
 - The 240 ms triple window is a host-model choice and must be judged on the device.
+
+## 8. Hardware functional validation — VMware development campaign (2026-11-29)
+
+Authorization: application-only flash at `0x10000`, esptool 5.7.0, `--no-stub`, no `erase-flash`.
+This is a **development functional validation under VMware**, not the final hardware acceptance.
+
+### 8.1 Device and flash (VERIFIED)
+
+| Control | Value |
+| --- | --- |
+| Device | ESP32-C3 QFN32 rev v0.4, 4 MB XMC, MAC `44:bd:8d:4e:27:a4` |
+| Active slot | `app0` (`ota_0`) at `0x10000`, size `0x140000`, from the partition table read on the device |
+| Firmware replaced | Phase 4.1 `2ff67b71…`, 411 232 B (read and hashed before writing) |
+| Written image | `e7149e62…`, 419 696 B at `0x10000`, esptool internal hash verified |
+| **Independent read-back** | `read-flash 0x10000 0x66770` → SHA-256 `e7149e62…` (exact match) |
+| Full backup before flash | `.backups/phase6-multisession-2026-11-29/full-before-flash.bin`, 4 194 304 B, `27c15969…`, 64 KiB re-read and compared |
+| RC1 | `dd7d1d57…`, unchanged |
+
+### 8.2 Handshake and frames (VERIFIED)
+
+- `hello fw=0.2.0 boot=1 caps=config.partial,state.opencodeVersion,sessions.list` → capability negotiated.
+- `handshake acknowledged ready+config` (both ACKs required).
+- `sessions` frames of **227–229 B**, each ACKed; `state` 589–590 B, ACKed; heartbeats every 2 s,
+  zero `ack timeout` after recovery.
+- Transient at cold start: three handshake retries and one device `E_PARSE` over ~30 s, then recovery
+  on the next reconnect. Same class as the documented CDC behaviour; **no root cause claimed** and no
+  USB campaign was run.
+
+### 8.3 Gestures (VERIFIED)
+
+| Gesture | Evidence |
+| --- | --- |
+| Short | screens 1→6 by successive taps; seventh screen reached |
+| Double | several events, screen 0 |
+| Triple | 10 events, e.g. 21:36:45.9, 21:36:48.5, 21:36:50.5, 21:42:34.5, 21:48:50.8 … |
+| Long | 5 events, e.g. 21:37:10.1, 21:42:43.0, 21:42:49.1, 21:45:29.3, 21:45:32.1 |
+| Very long | **not tested**: it resets device preferences; it needs preserved values and explicit approval |
+| Parasitic double on triple | **none**: no `double` between the consecutive triples at 21:36:45.9 / 48.5 / 50.5 |
+
+Observed usability limit (not a code change): at a natural tapping speed the 240 ms window is too
+short — the first attempts produced `double` + `short`. With a deliberate fast triple (third press
+inside ~200 ms of the second release) every attempt was recognised. The window was **not** changed;
+it is a candidate adjustment before final acceptance.
+
+### 8.4 AUTO / MANUAL / focus (VERIFIED)
+
+Two sessions tracked from one OpenCode server (`total=2`, `clients=1`), tokens differentiated:
+
+| Time | Triple | Mode after | Focus | Focus tokens (`state` log) |
+| --- | --- | --- | --- | --- |
+| 21:48:50 | ✓ | manual | S01 | 67 039 701 / 98 595 |
+| 21:48:52 | ✓ | manual | S02 | 118 373 / 589 |
+| 21:48:58 | ✓ | **auto** | S02 | 118 373 / 589 |
+| 21:49:05 | ✓ | manual | S01 | 67 039 701 / 98 595 |
+| 21:49:08 | ✓ | manual | S02 | 118 373 / 589 |
+| 21:49:10 | ✓ | **auto** | S02 | 118 373 / 589 |
+
+The dashboard metrics follow the selected session (tokens and tool counters change with the focus),
+the cycle returns to AUTO after the last session, and no session is duplicated (`total` stays 2).
+
+### 8.5 Not yet verified in this campaign
+
+- **Two IPC peers**: `clients=1` throughout; the two sessions were served by a single OpenCode
+  server. A second server in `/tmp/opencode/session-b` was prepared; a real `clients=2` run is open.
+- Permission and question priority over a manual pin; fallback to AUTO after a session closes;
+  the three languages and QUIET **on the device**; auto-return. The EN/FR/DE and QUIET renders are
+  covered on the host only.
+- No soak, no endurance, no cold-boot campaign, no reflashing campaign. Final hardware acceptance
+  stays on a native physical host (Phase 6 rules).
