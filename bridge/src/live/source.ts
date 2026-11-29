@@ -143,6 +143,7 @@ export class LiveSource {
     this.versions.set(peer, hello.appVersion);
     this.syncVersion();
     this.setOpenCode('connected');
+    this.publishClients();
   }
 
   private onSource(peer: number, status: 'ok' | 'degraded'): void {
@@ -168,6 +169,7 @@ export class LiveSource {
     this.closePeerSessions(peer, 'disconnect');
     this.sessionsByPeer.delete(peer);
     if (!this.healthyPeerExists()) this.setOpenCode('offline');
+    this.publishClients();
   }
 
   private checkStale(): void {
@@ -187,21 +189,28 @@ export class LiveSource {
     this.options.logger.info(`opencode peer=${peer} dropped reason=${reason}`);
     this.closePeerSessions(peer, reason);
     this.sessionsByPeer.delete(peer);
+    this.publishClients();
   }
 
   // Terminal notifications stay on screen for their TTL even when OpenCode goes
-  // away right after them; every other session of that peer is invalidated.
+  // away right after them; every other session of that peer is detached, not
+  // deleted: the SESSIONS screen keeps showing it as OFFLINE until its TTL, but
+  // it stops taking focus and never keeps an unresolvable prompt.
   private closePeerSessions(peer: number, reason: string): void {
     const sessions = this.sessionsByPeer.get(peer);
     if (sessions === undefined) return;
     for (const sessionId of [...sessions]) {
       if (!this.terminal.has(sessionId)) {
-        this.options.logger.debug(`session closed reason=${reason}`);
-        this.options.bridge.ingest({ kind: 'session.closed', sessionId, at: Date.now() });
+        this.options.logger.debug(`session detached reason=${reason}`);
+        this.options.bridge.ingest({ kind: 'session.detached', sessionId, at: Date.now() });
       }
       this.forget(sessionId);
     }
     sessions.clear();
+  }
+
+  private publishClients(): void {
+    this.options.bridge.setClients(this.peers.size);
   }
 
   private forget(sessionId: string): void {
@@ -229,6 +238,15 @@ export class LiveSource {
     }
     sessions.add(sessionId);
     this.owners.set(sessionId, peer);
+    // Provenance for the registry only: client type and peer id never reach the
+    // device. The plugin app name is already bounded by the IPC parser.
+    this.options.bridge.ingest({
+      kind: 'session.peer',
+      sessionId,
+      at: Date.now(),
+      client: this.peers.get(peer)?.hello.app ?? null,
+      peer,
+    });
   }
 
   private aliasFor(name: string): string {

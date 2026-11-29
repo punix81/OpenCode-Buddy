@@ -2,8 +2,16 @@ import { randomUUID } from 'node:crypto';
 
 import type { BridgeConfig } from './config.js';
 import type { Logger } from './logger.js';
-import type { AnyMessage, ConfigData, ErrorCode, McpStatusData, StateData } from './protocol/types.js';
-import { PROTOCOL_MAJOR } from './protocol/types.js';
+import type {
+  AnyMessage,
+  ConfigData,
+  ErrorCode,
+  GestureName,
+  McpStatusData,
+  SessionsData,
+  StateData,
+} from './protocol/types.js';
+import { MAX_LINE_BYTES, PROTOCOL_MAJOR } from './protocol/types.js';
 import { LineFramer, OutboundSequence, SequenceTracker, encodeMessage, negotiateMajor } from './protocol/codec.js';
 import { validateLine } from './protocol/validator.js';
 import { PrivacyFilter } from './privacy/privacy.js';
@@ -91,7 +99,7 @@ export class Bridge {
   private readonly framer = new LineFramer();
   private readonly seqOut = new OutboundSequence();
   private readonly deviceSeq = new SequenceTracker();
-  private readonly registry = new SessionRegistry();
+  private readonly registry: SessionRegistry;
   private readonly privacy = new PrivacyFilter();
   private readonly now: () => number;
   private readonly bridgeVersion: string;
@@ -122,6 +130,8 @@ export class Bridge {
   private snapshotPending = false;
   private mcpDue = false;
   private lastMcpKey: string | null = null;
+  private sessionsDue = false;
+  private lastSessionsKey: string | null = null;
   private handshakeAcked = false;
   private handshakeRetryAt: number | null = null;
   private handshakeRetries = 0;
@@ -137,6 +147,7 @@ export class Bridge {
 
   onState?: (state: StateData) => void;
   onMcpStatus?: (status: McpStatusData) => void;
+  onSessions?: (sessions: SessionsData) => void;
   onInteraction?: (gesture: string, screen: number) => void;
   onStatus?: (status: BridgeStatus) => void;
 
@@ -147,6 +158,7 @@ export class Bridge {
     this.autoTimers = options.autoTimers ?? true;
     this.handshakeDelayMs = Math.max(0, options.handshakeDelayMs ?? 0);
     this.linkSettleMs = Math.max(0, options.linkSettleMs ?? 0);
+    this.registry = new SessionRegistry(options.config.focusHoldMs);
   }
 
   get status(): BridgeStatus {
@@ -218,6 +230,12 @@ export class Bridge {
   // when no peer is connected so the System screen never shows a stale value.
   setOpenCodeVersion(version: string | null): void {
     this.opencodeVersion = version;
+  }
+
+  // Number of IPC peers currently connected. It is shown on the SESSIONS header
+  // only and never identifies a client.
+  setClients(count: number): void {
+    this.registry.setClients(count);
   }
 
   private async openTransport(): Promise<void> {
@@ -378,6 +396,10 @@ export class Bridge {
       this.handshakeConfigAcked = false;
       this.handshakeReadySeq = null;
       this.handshakeConfigSeq = null;
+      // A new device boot invalidates the previous window: the first frame after
+      // this handshake must describe the current registry, not a cached key.
+      this.lastSessionsKey = null;
+      this.sessionsDue = false;
       this.deviceSeq.accept(message.seq);
       this.setStatus('ready');
       if (this.handshakeDelayMs > 0) {
@@ -421,6 +443,7 @@ export class Bridge {
         return;
       case 'interaction':
         this.onInteraction?.(message.data.gesture, message.data.screen);
+        this.handleInteraction(message.data.gesture);
         this.sendAck(message.seq);
         return;
       case 'resync':
@@ -445,6 +468,7 @@ export class Bridge {
         }
         this.handshakeConfigSeq = this.sendConfig();
         this.snapshotPending = true;
+        this.sessionsDue = true;
         this.sendAck(message.seq);
         return;
       case 'error':
@@ -487,6 +511,37 @@ export class Bridge {
         this.options.logger.warn(`unexpected message type=${message.type}`);
         return;
     }
+  }
+
+  private handleInteraction(gesture: GestureName): void {
+    // A preference reset on the device (very long press) is the documented way
+    // back to automatic focus; it is device-owned and never persisted here.
+    if (gesture === 'very_long') {
+      this.registry.resetFocus(this.now());
+      this.sessionsDue = true;
+      return;
+    }
+    if (gesture !== 'triple') return;
+    // Only firmware that received a `sessions` frame can send triple. The guard
+    // keeps a version mismatch from changing the focus.
+    if (!this.sessionsSupported()) return;
+    this.registry.nextFocus(this.now());
+    this.sessionsDue = true;
+  }
+
+  private sessionsSupported(): boolean {
+    return this.deviceCaps.has('sessions.list');
+  }
+
+  private reduceContext(now: number) {
+    return {
+      now,
+      bridge: this.statusValue === 'ready' ? ('ready' as const) : ('degraded' as const),
+      source: this.options.config.source,
+      bridgeVersion: this.bridgeVersion,
+      protocol: PROTOCOL_MAJOR,
+      opencodeVersion: this.opencodeVersion,
+    };
   }
 
   tick(now: number): void {
@@ -558,6 +613,9 @@ export class Bridge {
       // mcp frames together exceed the device's 1024-byte RX queue while it
       // renders, which produced E_PARSE + resync on the live link.
       this.sendMcp();
+    } else if (this.sessionsSupported() && this.handshakeAcked && this.sendSessionsIfChanged(now)) {
+      // The sessions window owns this tick. Sharing a burst with state or MCP
+      // would exceed the device RX queue exactly like the MCP case above.
     } else if (this.handshakeAcked && now - this.lastStateMs >= this.options.config.stateIntervalMs) {
       // Respect the configured snapshot cadence. Sending on every tick made the
       // bridge emit ~10 state frames per second under load, which overflowed the
@@ -576,7 +634,7 @@ export class Bridge {
     }
     this.options.logger.protocol('out', message.type, message.seq, Buffer.byteLength(line));
     this.sentCounts[message.type] = (this.sentCounts[message.type] ?? 0) + 1;
-    if (message.type === 'state' || message.type === 'mcp_status') {
+    if (message.type === 'state' || message.type === 'mcp_status' || message.type === 'sessions') {
       this.pendingAcks.set(message.seq, this.now());
       if (this.pendingAcks.size > 128) {
         const oldest = this.pendingAcks.keys().next();
@@ -672,14 +730,7 @@ export class Bridge {
       return;
     }
     const now = this.now();
-    const context = {
-      now,
-      bridge: this.statusValue === 'ready' ? ('ready' as const) : ('degraded' as const),
-      source: this.options.config.source,
-      bridgeVersion: this.bridgeVersion,
-      protocol: PROTOCOL_MAJOR,
-      opencodeVersion: this.opencodeVersion,
-    };
+    const context = this.reduceContext(now);
     const state = this.privacy.projectState(this.registry.snapshot(context));
     // An older firmware rejects unknown keys in `versions`; only a device that
     // advertised the capability receives the optional OpenCode version.
@@ -703,5 +754,44 @@ export class Bridge {
     this.mcpDue = false;
     this.lastMcpKey = JSON.stringify(mcp);
     this.onMcpStatus?.(mcp);
+  }
+
+  // Sends the session window only when it differs from the last frame, and when
+  // the device asked for a refresh (triple tap, preference reset, resync). It
+  // returns true when a frame was written, so the caller can keep state and
+  // sessions out of the same burst.
+  private sendSessionsIfChanged(now: number): boolean {
+    const data = this.privacy.projectSessions(this.registry.sessionWindow(this.reduceContext(now)));
+    const key = JSON.stringify(data);
+    if (key === this.lastSessionsKey && !this.sessionsDue) return false;
+    this.sessionsDue = false;
+    const sent = this.sendSessions(data);
+    if (sent === null) return false;
+    this.lastSessionsKey = JSON.stringify(sent);
+    return true;
+  }
+
+  private sendSessions(data: SessionsData): SessionsData | null {
+    // The projection is bounded to four rows. This shave is defensive: a model
+    // name or an extreme token value must never produce an unencodable line.
+    let payload = data;
+    for (;;) {
+      const probe = JSON.stringify({ v: 1, type: 'sessions', seq: 0x7fffffff, data: payload });
+      if (Buffer.byteLength(probe, 'utf8') + 1 <= MAX_LINE_BYTES) break;
+      if (payload.list.length === 0) {
+        this.options.logger.error('sessions frame cannot fit the line bound');
+        return null;
+      }
+      const list = payload.list.slice(0, -1);
+      payload = {
+        ...payload,
+        list,
+        focus: payload.focus < list.length ? payload.focus : -1,
+        manual: payload.manual !== undefined && payload.manual < list.length ? payload.manual : -1,
+      };
+    }
+    this.send({ v: 1, type: 'sessions', seq: this.seqOut.next(), data: payload });
+    this.onSessions?.(payload);
+    return payload;
   }
 }

@@ -26,6 +26,18 @@ export type ActivityStatus = Exclude<Status, 'permission_required' | 'user_input
 
 export interface SessionState {
   id: string;
+  // Stable display alias S01..S64, assigned on first sight and never reused
+  // while the session is tracked. The id itself never leaves the bridge.
+  alias: string;
+  aliasIndex: number;
+  // Client/peer provenance, for ownership and diagnostics only; never sent.
+  client: string | null;
+  peer: number | null;
+  // A detached session lost its peer but is still worth showing as OFFLINE
+  // until its TTL. It never takes focus, never counts as active and never
+  // contributes to a manual selection.
+  disconnected: boolean;
+  detachedAt: number | null;
   status: ActivityStatus;
   model: string | null;
   agent: string | null;
@@ -50,6 +62,12 @@ export type NormalizedEvent =
   | { kind: 'session.started'; sessionId: string; at: number }
   | { kind: 'session.idle'; sessionId: string; at: number }
   | { kind: 'session.closed'; sessionId: string; at: number }
+  // The peer that owned this session is gone (disconnect, stale, degraded).
+  // The session stays visible as OFFLINE until its TTL but stops taking focus.
+  | { kind: 'session.detached'; sessionId: string; at: number }
+  // Provenance of a session inside the local bridge: which client type and
+  // which IPC peer own it. Never projected onto the wire.
+  | { kind: 'session.peer'; sessionId: string; at: number; client: string | null; peer: number | null }
   | { kind: 'execution.started'; sessionId: string; at: number }
   | { kind: 'execution.succeeded'; sessionId: string; at: number }
   | { kind: 'execution.failed'; sessionId: string; at: number }
@@ -108,9 +126,15 @@ export function emptyTools(): ToolCounters {
   };
 }
 
-export function newSession(id: string, at: number): SessionState {
+export function newSession(id: string, at: number, alias: string, aliasIndex: number): SessionState {
   return {
     id,
+    alias,
+    aliasIndex,
+    client: null,
+    peer: null,
+    disconnected: false,
+    detachedAt: null,
     status: 'idle',
     model: null,
     agent: null,

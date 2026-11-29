@@ -5,6 +5,7 @@ const SIMPLE_SESSION_KINDS = new Set([
   'session.started',
   'session.idle',
   'session.closed',
+  'session.detached',
   'execution.started',
   'execution.succeeded',
   'execution.failed',
@@ -17,6 +18,7 @@ type SimpleSessionKind =
   | 'session.started'
   | 'session.idle'
   | 'session.closed'
+  | 'session.detached'
   | 'execution.started'
   | 'execution.succeeded'
   | 'execution.failed'
@@ -80,6 +82,17 @@ export function normalizeEvent(raw: unknown): NormalizedEvent | null {
     }
 
     switch (kind) {
+      case 'session.peer': {
+        const client = raw['client'];
+        const peer = raw['peer'];
+        return {
+          kind: 'session.peer',
+          sessionId: text(raw['sessionId'], 64),
+          at,
+          client: client === undefined || client === null ? null : text(client, 24),
+          peer: peer === undefined || peer === null ? null : integer(peer, 1, 65535),
+        };
+      }
       case 'phase': {
         const status = raw['status'];
         if (status !== 'thinking' && status !== 'generating' && status !== 'working') return null;

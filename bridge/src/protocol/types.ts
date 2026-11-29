@@ -32,7 +32,16 @@ export type BridgeLink = 'ready' | 'degraded';
 export type OpenCodeLink = 'connected' | 'offline' | 'unknown';
 export type Source = 'live' | 'mock';
 export type McpStatus = 'connected' | 'pending' | 'disabled' | 'failed' | 'needs_auth';
-export type GestureName = 'short' | 'double' | 'long' | 'very_long';
+// `triple` is additive and capability-gated: only firmware that has received a
+// `sessions` frame emits it, so Phase 4.1 firmware and old bridges never see an
+// out-of-enum value.
+export type GestureName = 'short' | 'double' | 'long' | 'very_long' | 'triple';
+
+// The device draws three rows; the bridge sends one extra so the window can
+// slide without a refetch. No 3-session limit exists in the registry.
+export const SESSIONS_WINDOW = 4;
+export const SESSION_ALIAS_MAX = 8;
+export const SESSION_MODEL_MAX = 20;
 
 export interface Tokens {
   input?: number | null;
@@ -129,7 +138,39 @@ export interface AckData {
 
 export interface InteractionData {
   gesture: GestureName;
+  // 0..6: the seventh screen (SESSIONS) is only reachable when the device has
+  // negotiated `sessions.list`.
   screen: number;
+}
+
+// One row of the SESSIONS dashboard window. Short keys keep the frame inside the
+// 2048-byte line bound when four rows and a long model name are sent together.
+export interface SessionListEntry {
+  a: string;
+  m?: string;
+  s: Status;
+  k?: number;
+  ti?: number;
+  to?: number;
+  d?: 0 | 1;
+}
+
+export interface SessionsData {
+  mode: 'auto' | 'manual';
+  total: number;
+  active: number;
+  clients: number;
+  // -1 when there is no focus (no live session).
+  focus: number;
+  // Preserved manual selection when it is inside the window, else -1.
+  manual?: number;
+  // 1 when the focus is a temporary interaction override in MANUAL.
+  ov?: 0 | 1;
+  // Cumulative input+output over every tracked session. Omitted when no session
+  // has a known total; `tp` marks a partial sum (some session unknown).
+  tt?: number;
+  tp?: 0 | 1;
+  list: SessionListEntry[];
 }
 
 export interface ResyncData {
@@ -167,6 +208,9 @@ export interface StateMessage extends Base<'state'> {
 export interface McpStatusMessage extends Base<'mcp_status'> {
   data: McpStatusData;
 }
+export interface SessionsMessage extends Base<'sessions'> {
+  data: SessionsData;
+}
 export type HeartbeatMessage = Base<'heartbeat'>;
 export interface AckMessage extends Base<'ack'> {
   data: AckData;
@@ -187,6 +231,7 @@ export type AnyMessage =
   | ConfigMessage
   | StateMessage
   | McpStatusMessage
+  | SessionsMessage
   | HeartbeatMessage
   | AckMessage
   | InteractionMessage

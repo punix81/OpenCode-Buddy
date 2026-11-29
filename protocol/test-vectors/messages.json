@@ -149,6 +149,39 @@
         "seq": 10,
         "data": { "code": "E_PARSE", "fatal": false, "detail": "invalid json" }
       }
+    },
+    {
+      "name": "sessions",
+      "message": {
+        "v": 1,
+        "type": "sessions",
+        "seq": 21,
+        "data": {
+          "mode": "manual",
+          "total": 3,
+          "active": 2,
+          "clients": 2,
+          "focus": 1,
+          "manual": 1,
+          "ov": 0,
+          "tt": 65700,
+          "tp": 0,
+          "list": [
+            { "a": "S01", "m": "DeepSeek", "s": "working", "k": 3, "ti": 12500, "to": 0 },
+            { "a": "S02", "m": "LFM 2.5", "s": "generating", "k": 3, "ti": 45000, "to": 0 },
+            { "a": "S03", "m": "Qwen", "s": "idle" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "interaction_triple",
+      "message": {
+        "v": 1,
+        "type": "interaction",
+        "seq": 7,
+        "data": { "gesture": "triple", "screen": 6 }
+      }
     }
   ],
   "invalid": [
@@ -306,6 +339,16 @@
         }
       },
       "error": "E_BOUNDS"
+    },
+    {
+      "name": "sessions_alias_order",
+      "line": "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\",\"total\":2,\"active\":0,\"clients\":1,\"focus\":0,\"list\":[{\"a\":\"S02\",\"s\":\"idle\"},{\"a\":\"S01\",\"s\":\"idle\"}]}}",
+      "error": "E_BOUNDS"
+    },
+    {
+      "name": "sessions_unknown_field",
+      "line": "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\",\"total\":0,\"active\":0,\"clients\":1,\"focus\":-1,\"list\":[],\"sessionId\":\"ses_x\"}}",
+      "error": "E_PARSE"
     }
   ]
 }

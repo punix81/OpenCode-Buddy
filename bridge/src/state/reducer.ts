@@ -7,6 +7,7 @@ import type {
   Status,
 } from '../protocol/types.js';
 import type { SessionState } from './types.js';
+import type { FocusDecision } from './focus.js';
 
 export const SUCCESS_TTL_MS = 4000;
 export const ERROR_TTL_MS = 30000;
@@ -38,6 +39,10 @@ const PRIORITY: Record<Status, number> = {
   idle: 11,
 };
 
+export function statusPriority(status: Status): number {
+  return PRIORITY[status];
+}
+
 function activityWithTtl(session: SessionState, now: number): Status {
   if (session.terminalAt === null) {
     return session.status;
@@ -62,9 +67,23 @@ function isTerminal(status: Status): boolean {
   return status === 'success' || status === 'error' || status === 'interrupted';
 }
 
+export function isTerminalStatus(status: Status): boolean {
+  return isTerminal(status);
+}
+
 function isActive(status: Status): boolean {
   return status !== 'idle' && status !== 'success' && status !== 'error' &&
     status !== 'interrupted' && status !== 'offline';
+}
+
+export function isActiveStatus(status: Status): boolean {
+  return isActive(status);
+}
+
+// A session without a peer is not part of the live picture: it must never take
+// focus, never count as active and never inject an `offline` aggregate.
+function liveSessions(sessions: readonly SessionState[]): SessionState[] {
+  return sessions.filter((session) => !session.disconnected);
 }
 
 export function aggregateStatus(
@@ -78,7 +97,7 @@ export function aggregateStatus(
     return 'offline';
   }
   let best: Status = 'idle';
-  for (const session of sessions) {
+  for (const session of liveSessions(sessions)) {
     const status = effectiveStatus(session, now);
     if (PRIORITY[status] < PRIORITY[best]) {
       best = status;
@@ -96,7 +115,7 @@ export function aggregateStatus(
 // the session the user is actually working in, not the oldest one.
 function focusSession(sessions: readonly SessionState[], now: number): SessionState | null {
   let best: SessionState | null = null;
-  for (const session of sessions) {
+  for (const session of liveSessions(sessions)) {
     if (best === null) {
       best = session;
       continue;
@@ -148,9 +167,14 @@ export function reduceState(
   mcp: McpStatusData | null,
   opencode: OpenCodeLink,
   context: ReduceContext,
+  decision?: FocusDecision,
 ): StateData {
   const status = aggregateStatus(sessions, context.now, context.bridge, opencode, context.source);
-  const focus = focusSession(sessions, context.now);
+  const focus = decision !== undefined
+    ? (decision.focusId === null
+      ? null
+      : sessions.find((session) => session.id === decision.focusId) ?? null)
+    : focusSession(sessions, context.now);
   const effective = focus === null ? 'idle' : effectiveStatus(focus, context.now);
 
   let activeSessions = 0;
@@ -159,6 +183,7 @@ export function reduceState(
   let notifications = 0;
 
   for (const session of sessions) {
+    if (session.disconnected) continue;
     const value = effectiveStatus(session, context.now);
     if (isActive(value)) ++activeSessions;
     pendingPermissions += session.pendingPermissions;

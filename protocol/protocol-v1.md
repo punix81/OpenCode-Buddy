@@ -68,6 +68,9 @@ most eight capability strings:
   preference.
 - `state.opencodeVersion`: the device accepts the optional `versions.opencode` string in a `state`
   snapshot and can display it.
+- `sessions.list`: the device accepts the additive `sessions` frame (below) and may send the `triple`
+  interaction. The bridge sends no `sessions` frame to a device that does not advertise it, and a
+  firmware that has not received one never emits `triple`.
 
 A firmware that sends no `caps` needs the legacy `config` fields and rejects unknown keys in
 `versions`; the bridge keeps sending the legacy config and omits the optional version.
@@ -176,6 +179,63 @@ bridge run and may change after a restart. No URL, command, error text or real s
 unless real names are explicitly enabled, in which case `name` replaces `alias` and is sanitized to
 20 characters.
 
+
+### `sessions` (B→D, capability `sessions.list`)
+
+Bounded window for the seventh SESSIONS dashboard. It is additive: a device that does not advertise
+`sessions.list` never receives it, and a bridge that does not send it never sees `triple`.
+
+```json
+{ "v": 1, "type": "sessions", "seq": 5, "data": {
+  "mode": "manual", "total": 3, "active": 2, "clients": 2,
+  "focus": 1, "manual": 1, "ov": 0, "tt": 65700, "tp": 0,
+  "list": [
+    { "a": "S01", "m": "DeepSeek", "s": "working", "k": 3, "ti": 12500, "to": 0 },
+    { "a": "S02", "m": "LFM 2.5", "s": "generating", "k": 3, "ti": 45000, "to": 0 },
+    { "a": "S03", "m": "Qwen", "s": "idle" } ] } }
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `mode` | `auto` / `manual` | Focus mode |
+| `total` | 0–255 | Sessions tracked by the bridge |
+| `active` | 0–255 | Sessions whose effective status is active |
+| `clients` | 0–255 | Connected IPC peers (client count) |
+| `focus` | -1..count-1 | Index of the focus row in `list` |
+| `manual` | -1..count-1 | Preserved manual selection when it is in the window |
+| `ov` | 0/1 | Focus is a temporary interaction override in MANUAL |
+| `tt` | 0–2^53-1 | Cumulative input+output over all tracked sessions; omitted when no session has a known total |
+| `tp` | 0/1 | `tt` is partial (some tracked session has unknown counters) |
+| `a` | `S01`..`S64` | Stable alias, strictly ascending inside one frame |
+| `m` | string ≤ 20 | Sanitized model name |
+| `s` | status | Existing status enum |
+| `k` | 0–3 | Bit 0 input known, bit 1 output known |
+| `ti`, `to` | uint32 | Counters, present only when the matching bit is set |
+| `d` | 0/1 | Detached session (its peer is gone), shown OFFLINE |
+
+Rules:
+
+- `list` holds at most **four** rows. The bridge tracks up to 64 sessions and sends a window centred
+  on the focus; three rows are drawn and the fourth lets the window slide without a refetch.
+- No alias, session id, project path, prompt, tool argument or peer name beyond the alias is sent.
+  The device cannot construct an identity from this frame.
+- The frame is sent after the handshake, when the window changes, after `resync`, and immediately
+  after a `triple` interaction. It is not repeated on every heartbeat, and it never shares a burst
+  with `state` or `mcp_status` (the device RX queue is 1024 bytes while it renders).
+- `tt` is the cumulative consumption of every tracked session, not the focus session's context
+  occupancy. A missing `tt` means no tracked session reported both counters; a partial sum is
+  marked `tp=1` and displayed with a trailing `+`.
+- `total` and `active` are counts of tracked sessions, never a display cap: the UI shows three rows
+  and a `first-last/total` range.
+
+### `interaction` extension: `triple`
+
+`gesture` also accepts `triple`, and `screen` now allows 0–6. Both are emitted only by firmware that
+has received a `sessions` frame, so a Phase 4.1 device and an older bridge never see them. `triple`
+asks the bridge for the next session: from AUTO it selects the next session and enters MANUAL; from
+MANUAL it advances, and after the last session it returns to AUTO. `very_long` (device preference
+reset) also returns the focus to AUTO. The device never approves or refuses a permission.
+
 ### `heartbeat` (B→D and D→B)
 
 Sent every 2 s. The peer declares the link down after 6 s without any valid message. It has no `data`.
@@ -205,9 +265,10 @@ The only user-originated message. It never carries approval or content.
   "gesture": "short", "screen": 3 } }
 ```
 
-`gesture`: `short`, `double`, `long`, `very_long`. `screen` is the visible screen index 0–5. An invalid
-index is `E_BOUNDS` and the interaction is dropped; the device never changes screen because of an
-invalid value. The bridge may adjust non-security preferences; it can never approve a permission,
+`gesture`: `short`, `double`, `long`, `very_long`, plus the additive `triple` described with the
+`sessions` capability. `screen` is the visible screen index 0–6 (6 = SESSIONS, only on firmware that
+negotiated `sessions.list`). An invalid index is `E_BOUNDS` and the interaction is dropped; the device
+never changes screen because of an invalid value. The bridge may adjust non-security preferences; it can never approve a permission,
 execute a command or modify source code.
 
 ### `resync` (D→B)

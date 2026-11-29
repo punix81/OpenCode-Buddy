@@ -1,4 +1,15 @@
-import { ERROR_CODES, type McpStatusData, type StateData } from '../protocol/types.js';
+import {
+  ERROR_CODES,
+  SESSIONS_WINDOW,
+  SESSION_MODEL_MAX,
+  STATUSES,
+  type McpStatusData,
+  type SessionListEntry,
+  type SessionsData,
+  type StateData,
+} from '../protocol/types.js';
+
+const STATUS_SET = new Set<string>(STATUSES);
 
 function cleanText(value: string | null | undefined, maxLength: number): string | null {
   if (value === null || value === undefined) return null;
@@ -131,5 +142,56 @@ export class PrivacyFilter {
         status: server.status,
       })),
     };
+  }
+
+  // Final projection of the session window. It rebuilds every row field by
+  // field: an alias, a sanitized model, a status, two 32-bit counters and two
+  // flags. No session id, project path, prompt, tool argument or peer name can
+  // reach the device, even if a caller adds one upstream.
+  projectSessions(input: SessionsData): SessionsData {
+    const entries: SessionListEntry[] = [];
+    const remap: number[] = [];
+    input.list.slice(0, SESSIONS_WINDOW).forEach((entry, index) => {
+      if (!/^S[0-9]{2}$/.test(entry.a)) return;
+      const status = STATUS_SET.has(entry.s) ? entry.s : 'offline';
+      const parsed: SessionListEntry = { a: entry.a, s: status };
+      const model = displayText(entry.m, SESSION_MODEL_MAX);
+      if (model !== null) parsed.m = model;
+      let known = clamp(entry.k, 0, 3, 0);
+      if ((known & 1) !== 0) {
+        const input_tokens = u32OrUnknown(entry.ti);
+        if (input_tokens === null) known &= ~1;
+        else parsed.ti = input_tokens;
+      }
+      if ((known & 2) !== 0) {
+        const output_tokens = u32OrUnknown(entry.to);
+        if (output_tokens === null) known &= ~2;
+        else parsed.to = output_tokens;
+      }
+      if (known !== 0) parsed.k = known;
+      if (entry.d === 1) parsed.d = 1;
+      entries.push(parsed);
+      remap[index] = entries.length - 1;
+    });
+
+    const focus = remap[input.focus] ?? -1;
+    const result: SessionsData = {
+      mode: input.mode === 'manual' ? 'manual' : 'auto',
+      total: clamp(input.total, 0, 255, 0),
+      active: clamp(input.active, 0, 255, 0),
+      clients: clamp(input.clients, 0, 255, 0),
+      focus: focus >= entries.length ? -1 : focus,
+      list: entries,
+    };
+    if (input.manual !== undefined) {
+      const manual = remap[input.manual] ?? -1;
+      result.manual = manual;
+    }
+    if (input.ov === 1) result.ov = 1;
+    if (input.tt !== undefined) {
+      result.tt = clamp(input.tt, 0, Number.MAX_SAFE_INTEGER, 0);
+      result.tp = input.tp === 1 ? 1 : 0;
+    }
+    return result;
   }
 }

@@ -20,5 +20,6 @@
   "autoStart": false,
   "diagnostics": false,
   "mcpAliases": {},
-  "source": "live"
+  "source": "live",
+  "focusHoldMs": 5000
 }

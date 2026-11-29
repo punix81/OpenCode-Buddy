@@ -1,5 +1,5 @@
 import type { Logger } from '../logger.js';
-import type { ConfigData, McpStatusData, StateData } from '../protocol/types.js';
+import type { ConfigData, McpStatusData, SessionsData, StateData } from '../protocol/types.js';
 import { LineFramer, OutboundSequence, SequenceTracker, encodeMessage } from '../protocol/codec.js';
 import { validateLine } from '../protocol/validator.js';
 import type { Transport } from '../transport/types.js';
@@ -34,6 +34,8 @@ export class Simulator {
   lastState: StateData | null = null;
   lastConfig: ConfigData | null = null;
   lastMcp: McpStatusData | null = null;
+  // Only a device that advertised `sessions.list` receives this frame.
+  lastSessions: SessionsData | null = null;
   onState?: (state: StateData) => void;
 
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -77,7 +79,10 @@ export class Simulator {
     }
   }
 
-  sendInteraction(gesture: 'short' | 'double' | 'long' | 'very_long', screen: number): void {
+  sendInteraction(
+    gesture: 'short' | 'double' | 'long' | 'very_long' | 'triple',
+    screen: number,
+  ): void {
     this.send({ v: 1, type: 'interaction', seq: this.seq.next(), data: { gesture, screen } });
   }
 
@@ -159,6 +164,10 @@ export class Simulator {
           break;
         case 'mcp_status':
           this.lastMcp = message.data;
+          this.ack(message.seq);
+          break;
+        case 'sessions':
+          this.lastSessions = message.data;
           this.ack(message.seq);
           break;
         case 'heartbeat':

@@ -32,6 +32,7 @@ let bridge: Bridge | null = null;
 // before the serial bridge exists are queued and replayed in order.
 const pending: NormalizedEvent[] = [];
 let pendingVersion: string | null = null;
+let pendingClients = 0;
 const sink = {
   ingest: (event: NormalizedEvent): boolean => {
     if (bridge !== null) return bridge.ingest(event);
@@ -44,6 +45,12 @@ const sink = {
     pendingVersion = version;
     if (bridge !== null) bridge.setOpenCodeVersion(version);
   },
+  // Peers can connect before the serial bridge exists (the IPC server starts
+  // first); keep the latest count and apply it at creation.
+  setClients: (count: number): void => {
+    pendingClients = count;
+    if (bridge !== null) bridge.setClients(count);
+  },
 } as unknown as Bridge;
 
 try {
@@ -55,6 +62,7 @@ try {
 
   bridge = new Bridge({ transport, config, logger, transportFactory: () => openSerialTransport(config), handshakeDelayMs: 1000, linkSettleMs: 2500 });
   if (pendingVersion !== null) bridge.setOpenCodeVersion(pendingVersion);
+  bridge.setClients(pendingClients);
   bridge.onStatus = (status) => logger.info(`bridge ${status}`);
   bridge.onState = (state) => logger.info(`state ${describeState(state)}`);
   bridge.onMcpStatus = (mcp) => logger.info(`mcp online=${mcp.online} total=${mcp.total} source=${mcp.source}`);

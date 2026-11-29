@@ -233,11 +233,12 @@ test('mcp names are anonymised before they can reach the device', () => {
   assert.ok(!JSON.stringify(normalized).includes('context7'));
 });
 
-test('live source aliases mcp names and closes sessions when the plugin leaves', async () => {
+test('live source aliases mcp names and detaches sessions when the plugin leaves', async () => {
   const events: NormalizedEvent[] = [];
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
   } as unknown as Bridge;
   const dir = await tempDir();
   const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
@@ -278,8 +279,8 @@ test('live source aliases mcp names and closes sessions when the plugin leaves',
     await live.stop();
     assert.ok(events.some((event) => event.kind === 'opencode.offline'));
     assert.ok(
-      events.some((event) => event.kind === 'session.closed' && event.sessionId === 'ses_1'),
-      'a stale session must be closed so its pending counters disappear',
+      events.some((event) => event.kind === 'session.detached' && event.sessionId === 'ses_1'),
+      'a stale session must be detached so its pending counters disappear',
     );
   } finally {
     await live.stop();
@@ -396,13 +397,14 @@ test('a source message reports the event-source health', async () => {
   }
 });
 
-test('one peer disconnecting closes only its own sessions', async () => {
+test('one peer disconnecting detaches only its own sessions', async () => {
   const dir = await tempDir();
   const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
   const events: NormalizedEvent[] = [];
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
   } as unknown as Bridge;
   const live = new LiveSource({
     bridge,
@@ -423,8 +425,8 @@ test('one peer disconnecting closes only its own sessions', async () => {
     first.destroy();
     await new Promise((resolve) => setTimeout(resolve, 60));
 
-    const closedSessions = events.filter((event) => event.kind === 'session.closed');
-    assert.deepEqual(closedSessions.map((event) => (event as { sessionId: string }).sessionId), ['ses_a']);
+    const detached = events.filter((event) => event.kind === 'session.detached');
+    assert.deepEqual(detached.map((event) => (event as { sessionId: string }).sessionId), ['ses_a']);
   } finally {
     first.destroy();
     second.destroy();
@@ -440,6 +442,7 @@ test('a finished session is evicted before a running one at the per-peer cap', a
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
   } as unknown as Bridge;
   const live = new LiveSource({
     bridge,
@@ -479,6 +482,7 @@ test('a future plugin timestamp is clamped before it can freeze a session', asyn
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
   } as unknown as Bridge;
   const live = new LiveSource({
     bridge,
@@ -504,8 +508,8 @@ test('a future plugin timestamp is clamped before it can freeze a session', asyn
       event: { kind: 'execution.started', sessionId: 'ses_past', at: before - 3_600_000 },
     }));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    const future = events.find((event) => 'sessionId' in event && event.sessionId === 'ses_future');
-    const past = events.find((event) => 'sessionId' in event && event.sessionId === 'ses_past');
+    const future = events.find((event) => event.kind === 'usage' && event.sessionId === 'ses_future');
+    const past = events.find((event) => event.kind === 'execution.started' && event.sessionId === 'ses_past');
     assert.ok(future !== undefined && past !== undefined);
     assert.ok((future as { at: number }).at <= Date.now(), 'future timestamp clamped');
     assert.ok((future as { at: number }).at >= before - 1000, 'clamped to now, not dropped');
@@ -524,6 +528,7 @@ test('a degraded source invalidates its sessions and reports OpenCode offline', 
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
   } as unknown as Bridge;
   const live = new LiveSource({
     bridge,
@@ -541,7 +546,7 @@ test('a degraded source invalidates its sessions and reports OpenCode offline', 
     await new Promise((resolve) => setTimeout(resolve, 60));
 
     assert.ok(events.some((event) => event.kind === 'opencode.offline'));
-    assert.ok(events.some((event) => event.kind === 'session.closed'));
+    assert.ok(events.some((event) => event.kind === 'session.detached'));
   } finally {
     peer.destroy();
     await live.stop();
@@ -558,6 +563,7 @@ test('multiple peers with different versions leave the version unknown', async (
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: (version: string | null) => versions.push(version),
+    setClients: () => undefined,
   } as unknown as Bridge;
   const live = new LiveSource({
     bridge,
@@ -596,6 +602,7 @@ test('a terminal notification survives the peer that produced it', async () => {
   const bridge = {
     ingest: (event: NormalizedEvent) => events.push(event),
     setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
   } as unknown as Bridge;
   const live = new LiveSource({
     bridge,

@@ -17,6 +17,11 @@ import {
   type OpenCodeLink,
   type ReadyData,
   type ResyncData,
+  type SessionListEntry,
+  type SessionsData,
+  SESSIONS_WINDOW,
+  SESSION_ALIAS_MAX,
+  SESSION_MODEL_MAX,
   type Source,
   type StateData,
   type Status,
@@ -42,7 +47,7 @@ type Obj = Record<string, unknown>;
 const STATUS_SET = new Set<string>(STATUSES);
 const ERROR_SET = new Set<string>(ERROR_CODES);
 const MCP_SET = new Set(['connected', 'pending', 'disabled', 'failed', 'needs_auth']);
-const GESTURE_SET = new Set(['short', 'double', 'long', 'very_long']);
+const GESTURE_SET = new Set(['short', 'double', 'long', 'very_long', 'triple']);
 const SOURCE_SET = new Set(['live', 'mock']);
 
 function fail(code: ErrorCode, detail: string): never {
@@ -305,13 +310,10 @@ function validateConfig(data: Obj): ConfigData {
     ['debounceMs', 'doublePressWindowMs', 'longPressMs', 'veryLongPressMs'],
     'config.gestures',
   );
-  return {
-    language: enumValue<'en' | 'fr' | 'de'>(
-      data['language'],
-      new Set(['en', 'fr', 'de']),
-      'config.language',
-    ),
-    quietMode: bool(data['quietMode'], 'config.quietMode'),
+  // `language` and `quietMode` are optional when the device owns its
+  // preference (the `config.partial` capability). A bridge that omits them is
+  // not malformed, and refusing the frame would leave the handshake un-ACKed.
+  const result: ConfigData = {
     autoReturnSeconds: u32(data['autoReturnSeconds'], 'config.autoReturnSeconds', 10, 600),
     gestures: {
       debounceMs: u32(gestures['debounceMs'], 'config.gestures.debounceMs', 10, 200),
@@ -331,6 +333,17 @@ function validateConfig(data: Obj): ConfigData {
     },
     source: enumValue(data['source'], SOURCE_SET, 'config.source'),
   };
+  if ('language' in data) {
+    result.language = enumValue<'en' | 'fr' | 'de'>(
+      data['language'],
+      new Set(['en', 'fr', 'de']),
+      'config.language',
+    );
+  }
+  if ('quietMode' in data) {
+    result.quietMode = bool(data['quietMode'], 'config.quietMode');
+  }
+  return result;
 }
 
 function validateMcpStatus(data: Obj): McpStatusData {
@@ -371,8 +384,94 @@ function validateInteraction(data: Obj): InteractionData {
   onlyKeys(data, ['gesture', 'screen'], 'interaction');
   return {
     gesture: enumValue(data['gesture'], GESTURE_SET, 'interaction.gesture'),
-    screen: u8(data['screen'], 'interaction.screen', 0, 5),
+    // Seven screens exist only on firmware that negotiated `sessions.list`; an
+    // old bridge rejects 6 and the device never sends it there.
+    screen: u8(data['screen'], 'interaction.screen', 0, 6),
   };
+}
+
+function validateSessions(data: Obj): SessionsData {
+  onlyKeys(
+    data,
+    ['mode', 'total', 'active', 'clients', 'focus', 'manual', 'ov', 'tt', 'tp', 'list'],
+    'sessions',
+  );
+  const mode = enumValue<SessionsData['mode']>(
+    data['mode'],
+    new Set(['auto', 'manual']),
+    'sessions.mode',
+  );
+  const total = u8(data['total'], 'sessions.total');
+  const active = u8(data['active'], 'sessions.active');
+  const clients = u8(data['clients'], 'sessions.clients');
+  if (active > total) {
+    fail('E_BOUNDS', 'sessions.active must not exceed sessions.total');
+  }
+
+  const list = data['list'];
+  if (!Array.isArray(list) || list.length > SESSIONS_WINDOW) {
+    fail('E_BOUNDS', `sessions.list must hold at most ${SESSIONS_WINDOW} entries`);
+  }
+  if (list.length > total) {
+    fail('E_BOUNDS', 'sessions.list must not exceed sessions.total');
+  }
+  const entries: SessionListEntry[] = [];
+  let priorAlias = -1;
+  for (const value of list) {
+    const entry = asObj(value, 'sessions.list[]');
+    onlyKeys(entry, ['a', 'm', 's', 'k', 'ti', 'to', 'd'], 'sessions.list[]');
+    const alias = str(entry['a'], 'sessions.list[].a', SESSION_ALIAS_MAX);
+    const match = /^S([0-9]{2})$/.exec(alias);
+    if (match === null) {
+      fail('E_BOUNDS', 'sessions alias must match S01..S64');
+    }
+    const index = Number.parseInt(match[1] ?? '', 10);
+    if (index < 1 || index > 64 || index <= priorAlias) {
+      fail('E_BOUNDS', 'sessions aliases must be unique and strictly ascending');
+    }
+    priorAlias = index;
+    const parsed: SessionListEntry = {
+      a: alias,
+      s: enumValue<SessionListEntry['s']>(entry['s'], STATUS_SET, 'sessions.list[].s'),
+    };
+    if ('m' in entry) parsed.m = str(entry['m'], 'sessions.list[].m', SESSION_MODEL_MAX);
+    if ('k' in entry) {
+      const known = u8(entry['k'], 'sessions.list[].k', 0, 3);
+      parsed.k = known;
+      if ((known & 1) !== 0) parsed.ti = u32(entry['ti'], 'sessions.list[].ti');
+      else if ('ti' in entry) fail('E_BOUNDS', 'ti without the input-known bit');
+      if ((known & 2) !== 0) parsed.to = u32(entry['to'], 'sessions.list[].to');
+      else if ('to' in entry) fail('E_BOUNDS', 'to without the output-known bit');
+    } else if ('ti' in entry || 'to' in entry) {
+      fail('E_BOUNDS', 'sessions.list[] token counters require the k bitmask');
+    }
+    if ('d' in entry) parsed.d = u8(entry['d'], 'sessions.list[].d', 0, 1) as 0 | 1;
+    entries.push(parsed);
+  }
+
+  const result: SessionsData = { mode, total, active, clients, focus: 0, list: entries };
+  // A frame with no row may only carry focus = -1: advertising a row that is not
+  // there would let the device highlight the wrong session.
+  const focus = u32(data['focus'], 'sessions.focus', -1, 255);
+  if (entries.length === 0 ? focus !== -1 : focus >= entries.length) {
+    fail('E_BOUNDS', 'sessions.focus does not point at a listed row');
+  }
+  result.focus = focus;
+  if ('manual' in data) {
+    const manual = u32(data['manual'], 'sessions.manual', -1, 255);
+    if (manual >= entries.length) {
+      fail('E_BOUNDS', 'sessions.manual does not point at a listed row');
+    }
+    result.manual = manual;
+  }
+  if ('ov' in data) result.ov = u8(data['ov'], 'sessions.ov', 0, 1) as 0 | 1;
+  if ('tt' in data) {
+    result.tt = u32(data['tt'], 'sessions.tt', 0, Number.MAX_SAFE_INTEGER);
+    if ('tp' in data) result.tp = u8(data['tp'], 'sessions.tp', 0, 1) as 0 | 1;
+  } else if ('tp' in data) {
+    fail('E_BOUNDS', 'sessions.tp requires sessions.tt');
+  }
+  return result;
 }
 
 function validateResync(data: Obj): ResyncData {
@@ -441,6 +540,11 @@ export function validateMessage(value: unknown): ValidationResult {
         return {
           ok: true,
           message: { ...base, type: 'mcp_status', data: validateMcpStatus(data) },
+        };
+      case 'sessions':
+        return {
+          ok: true,
+          message: { ...base, type: 'sessions', data: validateSessions(data) },
         };
       case 'ack':
         return { ok: true, message: { ...base, type: 'ack', data: validateAck(data) } };
