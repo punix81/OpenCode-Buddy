@@ -26,6 +26,11 @@ class StateManager {
   const char* model() const { return model_; }
   const char* agent() const { return agent_; }
 
+  // Multi-session window from the SESSIONS frame. It is replaced atomically by
+  // the parser after validation, so a partial frame never mixes two snapshots.
+  const SessionBoard& sessions() const { return sessions_; }
+  void setSessions(const SessionBoard& value) { sessions_ = value; }
+
   void setLink(LinkState usb, BridgeState bridge, OpenCodeState opencode);
   LinkState usb() const { return usb_; }
   BridgeState bridge() const { return bridge_; }
@@ -52,6 +57,7 @@ class StateManager {
   BuddyState state_ = BuddyState::Offline;
   uint32_t stateSince_ = 0;
   BuddyMetrics metrics_;
+  SessionBoard sessions_;
   Versions versions_;
   bool mock_ = false;
   bool configMock_ = false;

@@ -44,6 +44,7 @@ void StateManager::begin(uint32_t now) {
   usb_ = LinkState::Disconnected;
   bridge_ = BridgeState::Unknown;
   opencode_ = OpenCodeState::Unknown;
+  sessions_ = SessionBoard();
   copySanitized(model_, sizeof(model_), "--");
   copySanitized(agent_, sizeof(agent_), "--");
   copySanitized(diagnostic_, sizeof(diagnostic_), "--");

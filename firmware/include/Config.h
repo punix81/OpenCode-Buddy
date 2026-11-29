@@ -56,4 +56,14 @@ constexpr uint32_t kInterruptedTtlMs = 10000;
 constexpr size_t kMcpMaxEntries = 8;
 constexpr size_t kMcpAliasMax = 12;
 
+// Multi-session window. The bridge sends at most four rows; the screen draws
+// three and the fourth lets the window slide around the focus without a
+// refetch. These bounds are wire bounds, not a session limit in the bridge.
+constexpr size_t kSessionWindowMax = 4;
+constexpr size_t kSessionAliasMax = 8;
+constexpr size_t kSessionModelMax = 20;
+// A double tap is held this long to see whether a third tap turns it into a
+// triple. It delays Double only; a single tap keeps the 350 ms window.
+constexpr uint32_t kTripleWindowMs = 240;
+
 }  // namespace buddy

@@ -31,6 +31,9 @@ enum class ScreenId : uint8_t {
   Tools,
   Mcp,
   System,
+  // Appended, never inserted: the numeric value is persisted in NVS as the
+  // last screen and the six historical dashboards keep their indices.
+  Sessions,
   Count,
 };
 
@@ -84,6 +87,36 @@ struct McpSummary {
   uint8_t total = 0;
   uint8_t count = 0;
   McpEntry entries[kMcpMaxEntries];
+};
+
+// One row of the SESSIONS window, exactly as the bridge sent it: a stable alias,
+// a sanitized model, a status, two 32-bit counters and a detached flag. No
+// session id, path or prompt is representable here.
+struct SessionRow {
+  char alias[kSessionAliasMax + 1] = {0};
+  char model[kSessionModelMax + 1] = {0};
+  BuddyState status = BuddyState::Idle;
+  bool inputKnown = false;
+  bool outputKnown = false;
+  bool disconnected = false;
+  uint32_t input = 0;
+  uint32_t output = 0;
+};
+
+struct SessionBoard {
+  bool known = false;
+  bool manualMode = false;
+  bool overrideFocus = false;
+  bool totalKnown = false;
+  bool totalPartial = false;
+  uint8_t total = 0;
+  uint8_t active = 0;
+  uint8_t clients = 0;
+  uint8_t count = 0;
+  int8_t focus = -1;
+  int8_t manual = -1;
+  uint64_t totalTokens = 0;
+  SessionRow rows[kSessionWindowMax];
 };
 
 struct BuddyMetrics {

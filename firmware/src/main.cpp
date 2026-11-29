@@ -265,6 +265,7 @@ buddy::InteractionGesture mapGesture(buddy::Gesture gesture) {
     case buddy::Gesture::Double: return buddy::InteractionGesture::Double;
     case buddy::Gesture::Long: return buddy::InteractionGesture::Long;
     case buddy::Gesture::VeryLong: return buddy::InteractionGesture::VeryLong;
+    case buddy::Gesture::Triple: return buddy::InteractionGesture::Triple;
     default: return buddy::InteractionGesture::Short;
   }
 }
@@ -455,7 +456,7 @@ void loop() {
     }
     if (strncmp(gLine, "BUDDY-SCREEN ", 13) == 0) {
       const int value = atoi(gLine + 13);
-      if (value >= 0 && value < 6) {
+      if (value >= 0 && value < static_cast<int>(buddy::ScreenId::Count)) {
         gScreens.setScreenForBench(static_cast<uint8_t>(value), now);
       }
       continue;
@@ -535,9 +536,14 @@ void loop() {
 
   const buddy::Gesture gesture = gTouch.poll(now);
   if (gesture != buddy::Gesture::None) {
-    gScreens.onGesture(gesture, now);
-    sendEncoded(gProtocol.encodeInteraction(gOut, sizeof(gOut), mapGesture(gesture),
-                                            static_cast<uint8_t>(gScreens.screen())));
+    // A triple tap only exists when the bridge has published a session window.
+    // Against an older bridge it is a deliberate no-op: no frame it cannot
+    // parse, no screen it cannot fill.
+    if (gesture != buddy::Gesture::Triple || gProtocol.sessionsSupported()) {
+      gScreens.onGesture(gesture, now);
+      sendEncoded(gProtocol.encodeInteraction(gOut, sizeof(gOut), mapGesture(gesture),
+                                              static_cast<uint8_t>(gScreens.screen())));
+    }
   }
 
   refreshUsb(now);

@@ -55,6 +55,7 @@ const char* gestureName(InteractionGesture gesture) {
     case InteractionGesture::Double: return "double";
     case InteractionGesture::Long: return "long";
     case InteractionGesture::VeryLong: return "very_long";
+    case InteractionGesture::Triple: return "triple";
   }
   return "short";
 }
@@ -94,9 +95,25 @@ bool readU8(JsonVariantConst value, uint8_t& out) {
   return true;
 }
 
+bool readU64(JsonVariantConst value, uint64_t& out) {
+  if (!value.is<uint64_t>()) {
+    return false;
+  }
+  out = value.as<uint64_t>();
+  return true;
+}
+
+bool readI32(JsonVariantConst value, int32_t& out) {
+  if (!value.is<int32_t>()) {
+    return false;
+  }
+  out = value.as<int32_t>();
+  return true;
+}
+
 bool isPeerType(const char* type) {
-  static const char* const kTypes[] = {"ready",  "config", "state", "mcp_status",
-                                       "heartbeat", "ack",  "error"};
+  static const char* const kTypes[] = {"ready",    "config", "state", "mcp_status",
+                                       "sessions", "heartbeat", "ack", "error"};
   for (const char* known : kTypes) {
     if (strcmp(type, known) == 0) {
       return true;
@@ -201,6 +218,7 @@ void ProtocolParser::begin(uint32_t bootCount, const char* firmwareVersion) {
   configPending_ = false;
   resyncPending_ = false;
   errorPending_ = false;
+  sessionsSupported_ = false;
 }
 
 void ProtocolParser::resetOutbound() { outSeq_ = 0; }
@@ -210,6 +228,9 @@ void ProtocolParser::resetSession() {
   lastPeerSeq_ = 0;
   awaitingSnapshot_ = false;
   ready_ = false;
+  // A new bridge may be an older build: no `sessions` frame means no triple
+  // gesture until the new bridge proves it understands the window.
+  sessionsSupported_ = false;
 }
 
 uint32_t ProtocolParser::nextSeq() {
@@ -721,6 +742,128 @@ ParseCode ProtocolParser::handleLine(const char* line, size_t length, uint32_t n
       ++summary.count;
     }
     state.mutableMetrics().mcp = summary;
+  } else if (strcmp(type, "sessions") == 0) {
+    static const char* const allowed[] = {"mode",  "total", "active", "clients", "focus",
+                                          "manual", "ov",   "tt",     "tp",      "list"};
+    if (!onlyKeys(data, allowed)) return ParseCode::ParseError;
+    char mode[7];
+    if (!readString(data["mode"], mode, sizeof(mode))) return ParseCode::ParseError;
+    if (strcmp(mode, "auto") != 0 && strcmp(mode, "manual") != 0) {
+      return ParseCode::BoundsError;
+    }
+    uint8_t total = 0;
+    uint8_t active = 0;
+    uint8_t clients = 0;
+    if (!readU8(data["total"], total) || !readU8(data["active"], active) ||
+        !readU8(data["clients"], clients)) {
+      return ParseCode::ParseError;
+    }
+    if (active > total) return ParseCode::BoundsError;
+    if (!data["list"].is<JsonArrayConst>()) return ParseCode::ParseError;
+    JsonArrayConst list = data["list"].as<JsonArrayConst>();
+    if (list.size() > kSessionWindowMax || list.size() > total) return ParseCode::BoundsError;
+
+    SessionBoard board;
+    board.known = true;
+    board.total = total;
+    board.active = active;
+    board.clients = clients;
+    board.manualMode = strcmp(mode, "manual") == 0;
+
+    int priorAlias = -1;
+    for (JsonVariantConst item : list) {
+      if (!item.is<JsonObjectConst>()) return ParseCode::ParseError;
+      JsonObjectConst row = item.as<JsonObjectConst>();
+      static const char* const rowKeys[] = {"a", "m", "s", "k", "ti", "to", "d"};
+      if (!onlyKeys(row, rowKeys)) return ParseCode::ParseError;
+      if (board.count >= kSessionWindowMax) return ParseCode::BoundsError;
+      SessionRow& entry = board.rows[board.count];
+      if (!readString(row["a"], entry.alias, sizeof(entry.alias))) return ParseCode::ParseError;
+      // Strict grammar: S01..S64, strictly ascending. A duplicate or a row out
+      // of order would let the device highlight or count the same session twice.
+      const size_t aliasLength = strlen(entry.alias);
+      if (aliasLength != 3 || entry.alias[0] != 'S' || entry.alias[1] < '0' ||
+          entry.alias[1] > '9' || entry.alias[2] < '0' || entry.alias[2] > '9') {
+        return ParseCode::BoundsError;
+      }
+      const int index = (entry.alias[1] - '0') * 10 + (entry.alias[2] - '0');
+      if (index < 1 || index > 64 || index <= priorAlias) return ParseCode::BoundsError;
+      priorAlias = index;
+
+      const char* status = row["s"] | "";
+      const int statusValue = statusIndex(status);
+      if (statusValue < 0) return ParseCode::BoundsError;
+      entry.status = static_cast<BuddyState>(statusValue);
+
+      if (!row["m"].isUnbound() && !row["m"].isNull()) {
+        if (!readString(row["m"], entry.model, sizeof(entry.model))) return ParseCode::ParseError;
+      }
+      if (!row["k"].isUnbound()) {
+        uint8_t known = 0;
+        if (!readU8(row["k"], known) || known > 3) return ParseCode::BoundsError;
+        if ((known & 1) != 0) {
+          if (row["ti"].isUnbound() || !readU32(row["ti"], entry.input)) {
+            return ParseCode::BoundsError;
+          }
+          entry.inputKnown = true;
+        } else if (!row["ti"].isUnbound()) {
+          return ParseCode::BoundsError;
+        }
+        if ((known & 2) != 0) {
+          if (row["to"].isUnbound() || !readU32(row["to"], entry.output)) {
+            return ParseCode::BoundsError;
+          }
+          entry.outputKnown = true;
+        } else if (!row["to"].isUnbound()) {
+          return ParseCode::BoundsError;
+        }
+      } else if (!row["ti"].isUnbound() || !row["to"].isUnbound()) {
+        return ParseCode::BoundsError;
+      }
+      if (!row["d"].isUnbound()) {
+        uint8_t detached = 0;
+        if (!readU8(row["d"], detached) || detached > 1) return ParseCode::BoundsError;
+        entry.disconnected = detached == 1;
+      }
+      ++board.count;
+    }
+
+    int32_t focus = -1;
+    if (!readI32(data["focus"], focus)) return ParseCode::ParseError;
+    if (board.count == 0 ? focus != -1 : (focus < 0 || focus >= board.count)) {
+      return ParseCode::BoundsError;
+    }
+    board.focus = static_cast<int8_t>(focus);
+    if (!data["manual"].isUnbound()) {
+      int32_t manual = -1;
+      if (!readI32(data["manual"], manual) || manual < -1 || manual >= board.count) {
+        return ParseCode::BoundsError;
+      }
+      board.manual = static_cast<int8_t>(manual);
+    }
+    if (!data["ov"].isUnbound()) {
+      uint8_t overrideFocus = 0;
+      if (!readU8(data["ov"], overrideFocus) || overrideFocus > 1) return ParseCode::BoundsError;
+      board.overrideFocus = overrideFocus == 1;
+    }
+    if (!data["tt"].isUnbound()) {
+      uint64_t totalTokens = 0;
+      // 2^53 - 1: the largest integer the bridge can represent exactly.
+      if (!readU64(data["tt"], totalTokens) || totalTokens > 9007199254740991ULL) {
+        return ParseCode::BoundsError;
+      }
+      board.totalKnown = true;
+      board.totalTokens = totalTokens;
+      if (!data["tp"].isUnbound()) {
+        uint8_t partial = 0;
+        if (!readU8(data["tp"], partial) || partial > 1) return ParseCode::BoundsError;
+        board.totalPartial = partial == 1;
+      }
+    } else if (!data["tp"].isUnbound()) {
+      return ParseCode::BoundsError;
+    }
+    state.setSessions(board);
+    sessionsSupported_ = true;
   } else if (strcmp(type, "heartbeat") == 0) {
     // No payload; only liveness.
   } else if (strcmp(type, "ack") == 0) {
@@ -759,7 +902,7 @@ size_t ProtocolParser::encodeHello(char* out, size_t capacity) {
       out, capacity,
       "{\"v\":1,\"type\":\"hello\",\"seq\":%lu,\"data\":{\"device\":\"opencode-buddy\","
       "\"fw\":\"%s\",\"proto\":[1],\"maxLine\":2048,\"boot\":%lu,"
-      "\"caps\":[\"config.partial\",\"state.opencodeVersion\"]}}",
+      "\"caps\":[\"config.partial\",\"state.opencodeVersion\",\"sessions.list\"]}}",
       static_cast<unsigned long>(nextSeq()), firmware_, static_cast<unsigned long>(boot_));
   return written > 0 && static_cast<size_t>(written) < capacity ? static_cast<size_t>(written) : 0;
 }

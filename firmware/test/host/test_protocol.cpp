@@ -67,6 +67,7 @@ void alignSequence(buddy::ProtocolParser& parser, buddy::StateManager& state, ui
 bool isDeviceInbound(const char* type) {
   return strcmp(type, "ready") == 0 || strcmp(type, "config") == 0 ||
          strcmp(type, "state") == 0 || strcmp(type, "mcp_status") == 0 ||
+         strcmp(type, "sessions") == 0 ||
          strcmp(type, "heartbeat") == 0 || strcmp(type, "ack") == 0 ||
          strcmp(type, "error") == 0;
 }
@@ -535,6 +536,109 @@ int main(int argc, char** argv) {
           "over-long opencode version is a bounds error");
   }
 
+
+  // SESSIONS window: the seventh dashboard data, bounded and strictly ordered.
+  {
+    buddy::ProtocolParser parser;
+    buddy::StateManager state;
+    parser.begin(1, "0.2.0");
+    state.begin(0);
+    check(!parser.sessionsSupported(), "no sessions support before a window");
+    const std::string window =
+        "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"manual\","
+        "\"total\":3,\"active\":2,\"clients\":2,\"focus\":1,\"manual\":1,\"ov\":0,"
+        "\"tt\":65700,\"tp\":0,\"list\":["
+        "{\"a\":\"S01\",\"m\":\"DeepSeek\",\"s\":\"working\",\"k\":3,\"ti\":12500,\"to\":0},"
+        "{\"a\":\"S02\",\"m\":\"LFM 2.5\",\"s\":\"generating\",\"k\":3,\"ti\":45000,\"to\":0},"
+        "{\"a\":\"S03\",\"m\":\"Qwen\",\"s\":\"idle\"}]}}";
+    check(feed(parser, state, window) == buddy::ParseCode::Ok, "sessions window accepted");
+    check(parser.sessionsSupported(), "sessions support advertised after a window");
+    const buddy::SessionBoard& board = state.sessions();
+    check(board.known && board.total == 3 && board.active == 2 && board.clients == 2,
+          "sessions counters stored");
+    check(board.manualMode && board.focus == 1 && board.manual == 1, "manual focus stored");
+    check(board.totalKnown && board.totalTokens == 65700 && !board.totalPartial,
+          "cumulative total stored");
+    check(board.count == 3 && strcmp(board.rows[1].alias, "S02") == 0, "rows stored in order");
+    check(board.rows[1].inputKnown && board.rows[1].outputKnown && board.rows[1].input == 45000,
+          "per-session tokens stored");
+
+    struct Reject {
+      const char* name;
+      const char* frame;
+      buddy::ParseCode code;
+    };
+    const Reject rejects[] = {
+        {"descending aliases",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":2,\"active\":0,\"clients\":1,\"focus\":0,\"list\":["
+         "{\"a\":\"S02\",\"s\":\"idle\"},{\"a\":\"S01\",\"s\":\"idle\"}]}}",
+         buddy::ParseCode::BoundsError},
+        {"alias above the wire range",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":1,\"active\":0,\"clients\":1,\"focus\":0,\"list\":["
+         "{\"a\":\"S65\",\"s\":\"idle\"}]}}",
+         buddy::ParseCode::BoundsError},
+        {"focus outside the window",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":1,\"active\":0,\"clients\":1,\"focus\":1,\"list\":["
+         "{\"a\":\"S01\",\"s\":\"idle\"}]}}",
+         buddy::ParseCode::BoundsError},
+        {"token bit without a value",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":1,\"active\":0,\"clients\":1,\"focus\":0,\"list\":["
+         "{\"a\":\"S01\",\"s\":\"idle\",\"k\":3,\"ti\":5}]}}",
+         buddy::ParseCode::BoundsError},
+        {"more rows than tracked sessions",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":1,\"active\":0,\"clients\":1,\"focus\":0,\"list\":["
+         "{\"a\":\"S01\",\"s\":\"idle\"},{\"a\":\"S02\",\"s\":\"idle\"}]}}",
+         buddy::ParseCode::BoundsError},
+        {"partial flag without a total",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":0,\"active\":0,\"clients\":1,\"focus\":-1,\"list\":[],\"tp\":1}}",
+         buddy::ParseCode::BoundsError},
+        {"unknown field",
+         "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+         "\"total\":0,\"active\":0,\"clients\":1,\"focus\":-1,\"list\":[],"
+         "\"sessionId\":\"ses_x\"}}",
+         buddy::ParseCode::ParseError},
+    };
+    for (const Reject& reject : rejects) {
+      buddy::ProtocolParser invalid;
+      buddy::StateManager invalidState;
+      invalid.begin(1, "0.2.0");
+      invalidState.begin(0);
+      check(feed(invalid, invalidState, reject.frame) == reject.code, reject.name);
+      check(!invalidState.sessions().known, std::string(reject.name) + " leaves no board");
+    }
+
+    // An empty window with focus -1 is the "no session" case and is valid.
+    buddy::ProtocolParser empty;
+    buddy::StateManager emptyState;
+    empty.begin(1, "0.2.0");
+    emptyState.begin(0);
+    check(feed(empty, emptyState,
+               "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\","
+               "\"total\":0,\"active\":0,\"clients\":1,\"focus\":-1,\"list\":[]}}") ==
+              buddy::ParseCode::Ok,
+          "empty sessions window accepted");
+    check(emptyState.sessions().known && emptyState.sessions().count == 0,
+          "empty window stored");
+  }
+
+  // The triple gesture and the seventh screen are encodable and bounded.
+  {
+    buddy::ProtocolParser parser;
+    parser.begin(1, "0.2.0");
+    char buffer[256];
+    const size_t length =
+        parser.encodeInteraction(buffer, sizeof(buffer), buddy::InteractionGesture::Triple, 6);
+    check(length > 0, "triple interaction encoded");
+    check(strstr(buffer, "\"gesture\":\"triple\"") != nullptr, "triple gesture name");
+    check(strstr(buffer, "\"screen\":6") != nullptr, "seventh screen index");
+  }
+
   // The hello advertises both optional capabilities.
   {
     buddy::ProtocolParser parser;
@@ -545,6 +649,7 @@ int main(int argc, char** argv) {
     check(strstr(buffer, "config.partial") != nullptr, "hello carries config.partial");
     check(strstr(buffer, "state.opencodeVersion") != nullptr,
           "hello carries state.opencodeVersion");
+    check(strstr(buffer, "sessions.list") != nullptr, "hello carries sessions.list");
   }
 
   if (failures == 0) {

@@ -144,6 +144,106 @@ void radar(Canvas& g,const McpSummary& a,const MotionFrame& m,Language language)
   }
 }
 
+
+void buddyIndicator(Canvas& g, const StateManager& d, Language language) {
+  const auto& b = d.sessions();
+  if (!b.known || b.total == 0) return;
+  char out[40];
+  if (b.manualMode) {
+    // The preserved manual selection, even while an interaction override owns
+    // the focus: the user must see which pin will come back.
+    const char* alias = (b.manual >= 0 && b.manual < static_cast<int>(b.count))
+                            ? b.rows[b.manual].alias
+                            : nullptr;
+    formatFocusMode(out, sizeof(out), language, true, alias);
+  } else {
+    formatSessionsIndicator(out, sizeof(out), language, b.active, b.total);
+  }
+  text(g, out, center, 44, Type::Small, b.overrideFocus ? Amber : Muted, 150);
+}
+
+void sessions(Canvas& g, const StateManager& d, Language language) {
+  const auto& b = d.sessions();
+  char out[56];
+  if (!b.known) {
+    text(g, tr(language, TextId::NoSessions), center, 100, Type::Body, Muted, 150);
+    text(g, "--", center, 128, Type::Metric, Border);
+    text(g, tr(language, TextId::FocusAuto), center, 181, Type::Small, Muted);
+    return;
+  }
+
+  // Two measured columns: one long "3 SESSIONS / 2 ACTIVE" line does not fit the
+  // 172-pixel chord at y=48 in any of the three languages.
+  formatSessionsCount(out, sizeof(out), language, b.total);
+  text(g, out, 70, 48, Type::Small, Muted, 88);
+  formatActiveCount(out, sizeof(out), language, b.active);
+  text(g, out, 152, 48, Type::Small, Muted, 80);
+  if (b.total == 0) {
+    text(g, tr(language, TextId::NoSessions), center, 100, Type::Body, Muted, 150);
+  }
+
+  constexpr int kRowTop = 58;
+  constexpr int kRowHeight = 34;
+  for (uint8_t i = 0; i < 3 && i < b.count; ++i) {
+    const SessionRow& row = b.rows[i];
+    const int top = kRowTop + kRowHeight * i;
+    const bool focused = i == static_cast<uint8_t>(b.focus);
+    const Ink ink = row.disconnected ? Slate : (focused ? White : Muted);
+    if (focused) {
+      g.fillRoundRect(24, top, 172, 30, 12, Surface);
+      g.fillRoundRect(24, top + 7, 3, 16, 1, accent(row.status));
+    }
+    // The alias is the only identity the device holds: "SESSION 01" is rebuilt
+    // from the wire alias, never from a session id.
+    const unsigned index = static_cast<unsigned>(row.alias[1] - '0') * 10u +
+                           static_cast<unsigned>(row.alias[2] - '0');
+    snprintf(out, sizeof(out), "%s %02u", tr(language, TextId::TitleSession), index);
+    text(g, out, 90, top + 10, Type::Small, focused ? White : Muted, 112);
+    char tokens[24];
+    const uint64_t sum = uint64_t(row.input) + row.output;
+    number(sum, row.inputKnown && row.outputKnown, tokens);
+    text(g, tokens, 166, top + 10, Type::Body, focused ? White : Muted, 46);
+
+    const char* status = stateLabel(language, row.status);
+    if (row.model[0] != '\0') {
+      snprintf(out, sizeof(out), "%s / %s", row.model, status);
+    } else {
+      snprintf(out, sizeof(out), "%s", status);
+    }
+    text(g, out, center, top + 23, Type::Small,
+         row.disconnected ? Slate : (focused ? White : ink), 160);
+  }
+
+  if (b.totalKnown) {
+    char value[24];
+    number(b.totalTokens, true, value);
+    snprintf(out, sizeof(out), "%s %s%s", tr(language, TextId::TotalLabel), value,
+             b.totalPartial ? "+" : "");
+  } else {
+    snprintf(out, sizeof(out), "%s --", tr(language, TextId::TotalLabel));
+  }
+  text(g, out, center, 166, Type::Small, White);
+
+  const char* alias = nullptr;
+  char aliasBuffer[9] = {0};
+  if (b.manualMode && b.manual >= 0 && b.manual < static_cast<int>(b.count)) {
+    snprintf(aliasBuffer, sizeof(aliasBuffer), "%s", b.rows[b.manual].alias);
+    alias = aliasBuffer;
+  }
+  formatFocusMode(out, sizeof(out), language, b.manualMode, alias);
+  if (b.count > 0 && b.total > b.count) {
+    const unsigned first = static_cast<unsigned>(b.rows[0].alias[1] - '0') * 10u +
+                           static_cast<unsigned>(b.rows[0].alias[2] - '0');
+    const size_t used = strlen(out);
+    snprintf(out + used, sizeof(out) - used, "  %u-%u/%u", first,
+             first + static_cast<unsigned>(b.count) - 1, static_cast<unsigned>(b.total));
+  }
+  // Four pixels higher than the historical screens: the SESSIONS footer also
+  // carries the client count, and the safe chord at y=194 is 105 px, which
+  // truncates "MOCK 2 CLIENTS".
+  text(g, out, center, 177, Type::Small, b.overrideFocus ? Amber : Muted, 158);
+}
+
 void system(Canvas& g,const StateManager& d,Language language) {
   const auto& v=d.versions();
   const char* unknown="--";
@@ -183,11 +283,13 @@ void drawScreen(Canvas& g, ScreenId screen, const StateManager& d, const BuddyFa
   const auto state = d.state();
   const Ink c = accent(state);
   const TextId titles[]={TextId::TitleBuddy,TextId::TitleSession,TextId::TitleTokens,
-                         TextId::TitleTools,TextId::TitleMcp,TextId::TitleSystem};
+                         TextId::TitleTools,TextId::TitleMcp,TextId::TitleSystem,
+                         TextId::TitleSessions};
   const auto& a=d.metrics();
   switch(screen) {
     case ScreenId::Buddy:
       face.draw(g,state,a,m,language);
+      buddyIndicator(g,d,language);
       {
         char stateLine[40];
         text(g,stateText(stateLine,language,state,a),center,157,Type::Title,c);
@@ -199,6 +301,7 @@ void drawScreen(Canvas& g, ScreenId screen, const StateManager& d, const BuddyFa
     case ScreenId::Tools: tools(g,a.tools,language); break;
     case ScreenId::Mcp: radar(g,a.mcp,m,language); break;
     case ScreenId::System: system(g,d,language); break;
+    case ScreenId::Sessions: sessions(g,d,language); break;
     default: break;
   }
   // The title capsule masks the radial track behind its lettering.
@@ -219,6 +322,15 @@ void drawScreen(Canvas& g, ScreenId screen, const StateManager& d, const BuddyFa
     offline?tr(language,TextId::SourceOffline):
     linkStale?tr(language,TextId::SourceStale):tr(language,TextId::SourceLive);
   snprintf(footer,sizeof(footer),"%s",source);
+  if(screen==ScreenId::Sessions) {
+    const auto& board=d.sessions();
+    if(board.known && board.clients>1) {
+      const size_t used=strlen(footer);
+      char clients[20];
+      formatClients(clients,sizeof(clients),language,board.clients);
+      snprintf(footer+used,sizeof(footer)-used," %s",clients);
+    }
+  }
   if(m.quiet) {
     const size_t used=strlen(footer);
     snprintf(footer+used,sizeof(footer)-used," / %s",tr(language,TextId::ToastQuiet));
@@ -227,11 +339,13 @@ void drawScreen(Canvas& g, ScreenId screen, const StateManager& d, const BuddyFa
     const size_t used = strlen(footer);
     snprintf(footer+used,sizeof(footer)-used,"  +%u",a.notifications);
   }
-  text(g,footer,center,194,Type::Small,Muted);
-  for(int i=0;i<6;++i) {
+  const int footerY = screen==ScreenId::Sessions ? 190 : 194;
+  text(g,footer,center,footerY,Type::Small,Muted);
+  // Seven screens now: keep the row centred on the canvas axis.
+  for(int i=0;i<int(ScreenId::Count);++i) {
     const bool selected=i==int(screen);
     const int w=selected ? 8+(!m.quiet && pageAge<250?(250-pageAge)/50:0) : 3;
-    g.fillRoundRect(82+i*11-w/2,205,w,3,1,selected?c:Border);
+    g.fillRoundRect(77+i*11-w/2,205,w,3,1,selected?c:Border);
   }
   if(toast && *toast) {
     g.fillRoundRect(68,91,84,30,14,Raised);

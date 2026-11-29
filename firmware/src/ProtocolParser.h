@@ -22,7 +22,7 @@ enum class ParseCode : uint8_t {
   InternalError,
 };
 
-enum class InteractionGesture : uint8_t { Short = 0, Double, Long, VeryLong };
+enum class InteractionGesture : uint8_t { Short = 0, Double, Long, VeryLong, Triple };
 
 struct ProtocolConfig {
   bool valid = false;
@@ -57,6 +57,9 @@ class ProtocolParser {
   ParseCode handleLine(const char* line, size_t length, uint32_t now, StateManager& state);
 
   bool linkReady() const { return ready_; }
+  // True once a valid `sessions` frame was applied. Only then may the device
+  // send the additive `triple` gesture: an older bridge would reject it.
+  bool sessionsSupported() const { return sessionsSupported_; }
   bool fatalVersion() const { return fatal_; }
   uint32_t lastRxMs() const { return lastRxMs_; }
   uint32_t bootCount() const { return boot_; }
@@ -85,6 +88,7 @@ class ProtocolParser {
   bool awaitingSnapshot_ = false;
   bool ready_ = false;
   bool fatal_ = false;
+  bool sessionsSupported_ = false;
   uint32_t lastRxMs_ = 0;
   uint32_t boot_ = 0;
   uint32_t framingResyncs_ = 0;

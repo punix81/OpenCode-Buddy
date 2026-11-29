@@ -72,6 +72,18 @@ enum class TextId : uint8_t {
   Attempt,
   McpTotals,
   McpShown,
+  // Multi-session SESSIONS dashboard (7th screen) and Buddy indicator.
+  TitleSessions,
+  SessionsCount,
+  ActiveCount,
+  ClientsLabel,
+  ActiveWord,
+  FocusAuto,
+  FocusManual,
+  TotalLabel,
+  NoSessions,
+  ToastAuto,
+  ToastManual,
   Count,
 };
 
@@ -95,5 +107,15 @@ void formatMcpTotals(char* out, size_t capacity, Language language, unsigned onl
                      unsigned total);
 void formatMcpShown(char* out, size_t capacity, Language language, unsigned shown,
                     unsigned total);
+
+// The SESSIONS screen and the Buddy indicator compose their labels here, so the
+// word order and the plurals stay language-specific in one place.
+void formatSessionsCount(char* out, size_t capacity, Language language, unsigned total);
+void formatActiveCount(char* out, size_t capacity, Language language, unsigned active);
+void formatClients(char* out, size_t capacity, Language language, unsigned clients);
+void formatSessionsIndicator(char* out, size_t capacity, Language language, unsigned active,
+                             unsigned total);
+void formatFocusMode(char* out, size_t capacity, Language language, bool manual,
+                     const char* alias);
 
 }  // namespace buddy

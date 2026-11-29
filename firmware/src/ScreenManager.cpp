@@ -59,9 +59,20 @@ void ScreenManager::onGesture(Gesture gesture, uint32_t now) {
       dirty_ = true;
       break;
     }
+    case Gesture::Triple:
+      // The bridge owns the selection: it answers with a new sessions window.
+      // Without one there is nothing to show, so the gesture does nothing.
+      if (!state_->sessions().known) {
+        break;
+      }
+      screen_ = ScreenId::Sessions;
+      preferences_->setLastScreen(static_cast<uint8_t>(screen_));
+      dirty_ = true;
+      break;
     case Gesture::VeryLong:
       preferences_->reset();
       renderedLanguage_ = preferences_->language();
+      renderedMode_ = 2;
       screen_ = ScreenId::Buddy;
       snprintf(toast_, sizeof(toast_), "%s", tr(languageFrom(renderedLanguage_), TextId::ToastReset));
       toastUntil_ = now + 3000;
@@ -79,6 +90,23 @@ void ScreenManager::update(uint32_t now) {
   }
   if (!display_->ready()) {
     return;
+  }
+
+  // A mode change is a focus change the user must see: MANUAL -> AUTO happens
+  // when the pinned session vanished, and a silent jump would look like a bug.
+  const SessionBoard& board = state_->sessions();
+  if (board.known) {
+    const uint8_t mode = board.manualMode ? 1 : 0;
+    if (renderedMode_ == 2) {
+      renderedMode_ = mode;
+    } else if (mode != renderedMode_) {
+      renderedMode_ = mode;
+      snprintf(toast_, sizeof(toast_), "%s",
+               tr(languageFrom(preferences_->language()),
+                  mode ? TextId::ToastManual : TextId::ToastAuto));
+      toastUntil_ = now + 1500;
+      dirty_ = true;
+    }
   }
 
   const bool quiet = preferences_->quietMode();

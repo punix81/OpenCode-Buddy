@@ -61,6 +61,17 @@ const char* const kStrings[kLanguageCount][static_cast<unsigned>(TextId::Count)]
         "Attempt %u",
         "%u online / %u total",
         "%u/%u shown",
+        "SESSIONS",
+        "%u SESSIONS",
+        "%u ACTIVE",
+        "%u CLIENTS",
+        "ACTIVE",
+        "AUTO FOCUS",
+        "MANUAL FOCUS",
+        "TOTAL",
+        "NO SESSIONS",
+        "AUTO",
+        "MANUAL",
     },
     {
         "OPENCODE BUDDY",
@@ -116,6 +127,17 @@ const char* const kStrings[kLanguageCount][static_cast<unsigned>(TextId::Count)]
         "Essai %u",
         "%u en ligne / %u total",
         "%u/%u affichés",
+        "SESSIONS",
+        "%u SESSIONS",
+        "%u ACTIVES",
+        "%u CLIENTS",
+        "ACTIVES",
+        "FOCUS AUTO",
+        "FOCUS MANUEL",
+        "TOTAL",
+        "AUCUNE SESSION",
+        "AUTO",
+        "MANUEL",
     },
     {
         "OPENCODE BUDDY",
@@ -171,6 +193,17 @@ const char* const kStrings[kLanguageCount][static_cast<unsigned>(TextId::Count)]
         "Versuch %u",
         "%u online / %u gesamt",
         "%u/%u gezeigt",
+        "SITZUNGEN",
+        "%u SITZUNGEN",
+        "%u AKTIV",
+        "%u CLIENTS",
+        "AKTIV",
+        "AUTO-FOKUS",
+        "MANUELLER FOKUS",
+        "GESAMT",
+        "KEINE SITZUNGEN",
+        "AUTO",
+        "MANUELL",
     },
 };
 
@@ -266,6 +299,35 @@ void formatMcpTotals(char* out, size_t capacity, Language language, unsigned onl
 void formatMcpShown(char* out, size_t capacity, Language language, unsigned shown,
                     unsigned total) {
   snprintf(out, capacity, tr(language, TextId::McpShown), shown, total);
+}
+
+
+void formatSessionsCount(char* out, size_t capacity, Language language, unsigned total) {
+  snprintf(out, capacity, tr(language, TextId::SessionsCount), total);
+}
+
+void formatActiveCount(char* out, size_t capacity, Language language, unsigned active) {
+  snprintf(out, capacity, tr(language, TextId::ActiveCount), active);
+}
+
+void formatClients(char* out, size_t capacity, Language language, unsigned clients) {
+  snprintf(out, capacity, tr(language, TextId::ClientsLabel), clients);
+}
+
+void formatSessionsIndicator(char* out, size_t capacity, Language language, unsigned active,
+                             unsigned total) {
+  // The three languages place the word after the numbers; a language that needs
+  // another order gets its own pattern here, never at the call site.
+  snprintf(out, capacity, "%u/%u %s", active, total, tr(language, TextId::ActiveWord));
+}
+
+void formatFocusMode(char* out, size_t capacity, Language language, bool manual,
+                     const char* alias) {
+  if (manual && alias != nullptr && alias[0] != '\0') {
+    snprintf(out, capacity, "%s %s", tr(language, TextId::FocusManual), alias);
+    return;
+  }
+  snprintf(out, capacity, "%s", tr(language, manual ? TextId::FocusManual : TextId::FocusAuto));
 }
 
 }  // namespace buddy

@@ -72,6 +72,9 @@ class ScreenManager {
   uint32_t lastInteraction_ = 0;
   bool dirty_ = true;
   uint8_t renderedLanguage_ = 0;
+  // Last focus mode drawn (0 auto, 1 manual, 2 unknown). The toast on a change
+  // tells the user why the screen jumped when the bridge fell back to AUTO.
+  uint8_t renderedMode_ = 2;
   uint32_t autoReturnMs_ = kAutoReturnMs;
 
   char toast_[16] = {0};

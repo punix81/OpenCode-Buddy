@@ -6,7 +6,7 @@
 
 namespace buddy {
 
-enum class Gesture : uint8_t { None = 0, Short, Double, Long, VeryLong };
+enum class Gesture : uint8_t { None = 0, Short, Double, Long, VeryLong, Triple };
 
 struct GestureTimings {
   uint32_t debounceMs = kDebounceMs;
@@ -20,6 +20,11 @@ struct GestureTimings {
 // Classification is exclusive: a very long press fires only VeryLong and never
 // also Long or Short. A short press is only reported after the double-press
 // window expires, so a double press is never seen as two short presses.
+//
+// Triple is additive: the second release is held for kTripleWindowMs instead of
+// reporting Double at once. A third press inside that window becomes Triple on
+// release (Long if it is held long enough, so long stays exclusive). A single
+// tap is unaffected and still resolves after the double-press window.
 class TouchManager {
  public:
   void begin();
@@ -45,10 +50,13 @@ class TouchManager {
   bool stable_ = false;
   bool veryLongFired_ = false;
   bool shortPending_ = false;
+  // Second release seen, waiting kTripleWindowMs for a possible third press.
+  bool doublePending_ = false;
 
   uint32_t lastRawChange_ = 0;
   uint32_t pressStart_ = 0;
   uint32_t shortPendingAt_ = 0;
+  uint32_t doublePendingAt_ = 0;
   uint32_t lastRelease_ = 0;
   uint32_t lastLatencyMs_ = 0;
   uint32_t rawEdges_ = 0;
