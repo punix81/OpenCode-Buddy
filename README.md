@@ -85,7 +85,7 @@ transmitted. See [docs/architecture.md](docs/architecture.md).
 | --- | --- | --- |
 | `docs/` | Requirements, architecture, audits, reports, Phase 6 plan | Phase 0 → 6 |
 | `protocol/` | NDJSON protocol v1 specification, schema, examples, vectors | Ratified |
-| `firmware/` | ESP32-C3 firmware (PlatformIO, Arduino, C++), six screens, EN/FR/DE | Phase 5 RC1 |
+| `firmware/` | ESP32-C3 firmware (PlatformIO, Arduino, C++), seven screens, EN/FR/DE | Phase 6 experimental |
 | `bridge/` | TypeScript/Node.js local bridge, mock adapter and simulator CLI | Phase 5 |
 | `plugin/` | OpenCode v2 server plugin | Phase 5 |
 | `simulator/` | Hardware-free device simulator (implemented in `bridge/`) | Phase 2 |
@@ -94,7 +94,12 @@ transmitted. See [docs/architecture.md](docs/architecture.md).
 
 ## Dashboard and preferences
 
-The six screens are Buddy, Session, Tokens, Tools, MCP Radar and System. All fixed labels are
+The six historical screens are Buddy, Session, Tokens, Tools, MCP Radar and System. A seventh
+**SESSIONS** screen lists the OpenCode sessions of every connected client (stable `S01`..`S64`
+aliases), marks the focus and the automatic/manual mode, and shows per-session tokens plus the
+cumulative total of every tracked session. A triple tap on the single button selects the next session
+(AUTO → MANUAL); after the last session the cycle returns to AUTO. The Buddy face carries a discreet
+`2/3 ACTIVE` or `MANUAL FOCUS S02` line. All fixed labels are
 available in English, French and German; the language can be overridden in the local bridge
 configuration without a reboot and is persisted on the device. Tokens are labelled **SESSION TOTAL**
 and never presented as context occupancy (`CTX --`). The MCP radar shows at most eight details while
@@ -107,6 +112,8 @@ keeping the complete online/total counts. See [dashboard metrics](docs/dashboard
 - [Architecture and decisions](docs/architecture.md)
 - [UI and interaction design](docs/ui-design.md)
 - [Dashboard metrics](docs/dashboard-metrics.md)
+- [Multi-session design](docs/design/multi-session-dashboard.md) ·
+  [Multi-session implementation](docs/multi-session-implementation.md)
 - [Localization](docs/localization.md)
 - [Device preferences](docs/device-preferences.md)
 - [Security and privacy](docs/security.md)

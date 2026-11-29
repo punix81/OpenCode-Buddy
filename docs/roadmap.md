@@ -171,6 +171,22 @@ explicit per-board approval. Checkpoints C/D require later authorization.
 See [Checkpoint B evidence](evidence/phase-6-checkpoint-b.md) and the
 [Phase 6 report](phase-6-report.md).
 
+## Multi-session dashboard — IMPLEMENTED, HARDWARE VALIDATION PENDING (2026-11-29)
+
+A seventh SESSIONS dashboard, a bounded focus policy (AUTO with an anti-oscillation hold, MANUAL with
+a preserved pin), a triple-tap gesture, a cumulative per-session token ledger and a Buddy session
+indicator. The wire extension is additive and capability-gated (`sessions.list`), so RC1 / Phase 4.1
+firmware and older bridges keep their exact behaviour.
+
+Software gates are green (`qa.sh --coverage --firmware`). The experimental firmware (419 696 B,
+`sha256 e7149e62…`) was built and archived apart from RC1 and **never flashed**. The seventh screen,
+the triple-tap timing and the interaction override need a device session; final hardware acceptance
+stays on a native physical host under the Phase 6 rules (no VMware-based USB campaign, no cold-boot
+campaign, no soak).
+
+See [multi-session implementation](multi-session-implementation.md),
+[design](design/multi-session-dashboard.md) and [evidence](evidence/multi-session-tests.md).
+
 ## Cross-phase rules
 
 - No phase may relax a constraint in `docs/requirements.md` §4 without an explicit decision record.

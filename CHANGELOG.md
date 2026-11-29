@@ -6,6 +6,39 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first rel
 
 ## [Unreleased]
 
+### Multi-session dashboard and manual focus (2026-11-29)
+
+- Add a seventh **SESSIONS** dashboard: bounded window of four rows (three drawn), stable
+  `S01`..`S64` aliases, per-session model/status/tokens, focus row, `TOTAL` of every tracked session
+  (partial sums shown with a trailing `+`) and an AUTO/MANUAL mode line with the alias range.
+- Add a deterministic focus policy: AUTO keeps the priority ladder plus a `focusHoldMs`
+  anti-oscillation hold (default 5 s, configurable 1..60 s); a pending permission/question and a
+  finished focus still switch immediately. MANUAL pins a session, is temporarily overridden by
+  another session's interaction and restored afterwards, and falls back to AUTO when the pin
+  disappears. `very_long` (preference reset) and a bridge restart return to AUTO.
+- Add the `triple` gesture without delaying a single tap: the second release is held 240 ms; Long
+  stays exclusive. The gesture is only emitted after a `sessions` frame, so older bridges never see
+  it, and it is a no-op against them.
+- Extend NDJSON v1 additively: `sessions` (B→D) behind the `sessions.list` capability and
+  `interaction.gesture="triple"`, `screen=6`. RC1 / Phase 4.1 firmware receives no new frame; the
+  new firmware keeps all six historical screens and four historical gestures with an old bridge.
+- Detach a session instead of closing it when its peer disconnects, goes stale or degrades: it stays
+  visible as OFFLINE for 5 minutes, never takes focus, never counts as active and never keeps an
+  unresolvable prompt.
+- Store the client type (`app`) and owning peer per session for diagnostics only; no client, peer or
+  session id is sent to the device.
+- Add a discreet Buddy indicator (`2/3 ACTIVE`, `MANUAL FOCUS S02`) at y=44 that leaves the face,
+  state line, identity and footer untouched.
+- Fix `config.partial` compatibility in the protocol validator: a `config` without `language` and
+  `quietMode` is valid, which the capability means. A cap-advertising simulator could not complete a
+  handshake before this fix.
+- Update the simulator (sessions reception, triple emission), add 32 bridge tests, 19 firmware parser
+  assertions, a deterministic triple-tap suite, 4 preview tests and new protocol vectors.
+- Add the multi-session preview sheets under `docs/design/previews/multi-session/`; the six
+  historical sheets stay pixel-identical apart from the required seventh pagination dot.
+- Build the experimental firmware (419 696 B, `sha256 e7149e62…`, RAM 22 828 B, flash 384 614 B) and
+  archive it **apart from RC1**, which is unchanged. The image was **not flashed**.
+
 ### Phase 6 Checkpoint B — native Windows integration (2026-11-27)
 
 - Create a current-user-only Win32 pipe with remote clients rejected and publish credentials
