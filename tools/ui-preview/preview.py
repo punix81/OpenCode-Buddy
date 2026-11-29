@@ -18,8 +18,8 @@ PROFILES = ['Typical', 'Missing', 'Extreme', 'Degraded link', 'MCP 12/8', 'Inter
 
 
 def frame(screen, state, profile=0, quiet=0, time=960, age=960, previous=1, page_age=960,
-          language=0):
-    args = [screen, state, profile, quiet, time, age, previous, page_age, language]
+          language=0, sessions=0):
+    args = [screen, state, profile, quiet, time, age, previous, page_age, language, sessions]
     pixels = subprocess.check_output([HERE / '.build/preview', *map(str, args)])
     return Image.open(io.BytesIO(pixels)).convert('RGB')
 
@@ -79,6 +79,7 @@ def sheets():
         pen.text((10, old.height + 18), 'Phase 4 (after)', fill='#cad3df')
         comparison.save(destination / 'comparison-phase4.png')
 
+
     # The index contains the usage guide; keep it with the sheets.
     (destination / 'README.md').write_text(
         '# Display previews\n\n'
@@ -92,6 +93,68 @@ def sheets():
         'it is a layout fixture, not a recording of a live session.\n',
         encoding='utf-8')
 
+# Multi-session previews. Every cell is the mock fixture: the footer keeps MOCK,
+# so a sheet can never be mistaken for a hardware capture or a live session.
+SESSION_VARIANTS = {
+    'none': 0,
+    'one': 1,
+    'two': 2,
+    'three': 3,
+    'five': 4,
+    'ten': 5,
+    'manual': 6,
+    'permission': 7,
+    'detached': 8,
+    'question': 9,
+    'long-model': 10,
+    'high-tokens': 11,
+    'unknown': 12,
+    'manual-one': 13,
+}
+
+
+def multi_session_sheets():
+    destination = HERE.parents[1] / 'docs/design/previews/multi-session'
+    destination.mkdir(parents=True, exist_ok=True)
+
+    def cell(name, language=0, quiet=0):
+        return (frame(6, 2, language=language, quiet=quiet, sessions=SESSION_VARIANTS[name]),
+                f'{name}{" · quiet" if quiet else ""} · {LANGUAGES[language]}')
+
+    sheet([cell(name) for name in
+           ('none', 'one', 'two', 'three', 'five', 'ten')], 3, 'list.png', destination)
+    sheet([cell(name) for name in ('three', 'manual', 'permission', 'question')], 2,
+          'focus.png', destination)
+    sheet([cell(name) for name in ('detached', 'long-model', 'high-tokens', 'unknown')], 2,
+          'edge.png', destination)
+    sheet([cell('three', language=language) for language in range(3)], 3,
+          'languages.png', destination)
+    sheet([cell('three', quiet=1), cell('manual', quiet=1)], 2, 'quiet.png', destination)
+
+    # The Buddy indicator in AUTO and MANUAL, with the same faces as Phase 4.1.
+    sheet([(frame(0, 2, sessions=SESSION_VARIANTS['three']), 'Buddy · AUTO · 1/3'),
+           (frame(0, 2, sessions=SESSION_VARIANTS['manual']), 'Buddy · MANUAL · S01'),
+           (frame(0, 2, sessions=SESSION_VARIANTS['manual-one']), 'Buddy · MANUAL single')], 3,
+          'buddy.png', destination)
+
+    (destination / 'README.md').write_text(
+        '# Multi-session previews\n\n'
+        'Native 240 x 240 renders from `tools/ui-preview` for the seventh SESSIONS dashboard and '
+        'the Buddy session indicator. All cells are the mock fixture: the footer shows MOCK.\n\n'
+        '| Sheet | Cases |\n'
+        '| --- | --- |\n'
+        '| `list.png` | no session, one, two, three, five (window of four), ten |\n'
+        '| `focus.png` | AUTO, MANUAL, permission override, question override |\n'
+        '| `edge.png` | detached session, 20-character model, 2^32 tokens, unknown data |\n'
+        '| `languages.png` | EN, FR, DE |\n'
+        '| `quiet.png` | QUIET on AUTO and MANUAL |\n'
+        '| `buddy.png` | Buddy indicator in AUTO and MANUAL |\n\n'
+        'Regenerate with `python3 preview.py --sheets` from `tools/ui-preview`. The six historical '
+        'sheets are regenerated in place and stay pixel-identical because the session fixture is '
+        'only filled when explicitly requested.\n',
+        encoding='utf-8')
+
+
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -102,7 +165,9 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == '/frame':
             try:
                 values = list(map(int, parse_qs(url.query)['v'][0].split(',')))
-                limits = (5, 11, 6, 1, 2**30, 2**30, 11, 2**30, 2)
+                limits = (6, 11, 6, 1, 2**30, 2**30, 11, 2**30, 2, 13)
+                if len(values) == 9:
+                    values.append(0)
                 if len(values) != 9 or any(v < 0 or v > n for v, n in zip(values, limits)):
                     raise ValueError()
                 output = io.BytesIO()
@@ -136,6 +201,7 @@ if __name__ == '__main__':
     subprocess.run(['make', '-s', '-j4'], cwd=HERE, check=True)
     if args.sheets:
         sheets()
+        multi_session_sheets()
     else:
         with HTTPServer(('127.0.0.1', args.port), Handler) as server:
             print(f'MOCK display preview · http://127.0.0.1:{server.server_port}/', flush=True)
