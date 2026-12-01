@@ -43,6 +43,7 @@ diagnostics/*.jsonl
 .pio/
 .pioenvs/
 .piolibdeps/
+.pio-mcp-workspace/
 firmware/.pio/
 .venv/
 venv/
