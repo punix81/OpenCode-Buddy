@@ -105,7 +105,10 @@ Two further limits were measured:
 
 1. `session.execution.started` carries **no** `location`; it is accepted because the session is known
    from the snapshot or from a previous located event. A session that appears only through
-   location-less events and was never listed would be dropped — acceptable, never wrong.
+   location-less events and was never listed would be dropped — acceptable, never wrong. Since
+   2026-12-01 the plugin records ownership from **any** accepted located session event, not only
+   `session.created`, so a missed snapshot no longer drops the terminal
+   `execution.succeeded`/`session.idle`; the same fallback now covers them.
 2. THINKING and GENERATING are derived from step and first-token markers, not from reasoning tokens.
    A model that emits no reasoning still shows THINKING while the step is prepared. This is a
    documented approximation, not simulated activity.

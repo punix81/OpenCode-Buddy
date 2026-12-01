@@ -223,6 +223,24 @@ mode.
 - Confirm a session is actually executing, not idle.
 - Remember `server.connected` is not delivered to plugins.
 
+### The panel stays GENERATING after the turn ended
+
+Verified on 2026-12-01 (OpenCode 2.4.1): the server reported `time.idle` at the end of the turn, the session itself
+continued normally, but the bridge kept `generating` for 28 minutes until the next prompt. There was no IPC
+rejection, no rate limit and no reconnect in that window: the terminal event never reached the bridge.
+
+Cause: the plugin recorded session ownership only from `session.created` and the connect-time `session.list`
+snapshot. `session.execution.succeeded` and `session.idle` carry no `location`, so when the snapshot missed the
+session the ownership filter dropped the terminal event, while located phase events still passed. The panel showed
+GENERATING for a turn that had succeeded.
+
+Fix (`plugin/opencode-buddy/index.js`): any accepted session event records ownership, and the snapshot retries once
+and logs a visible warning when it cannot list sessions. Regression test:
+`plugin/opencode-buddy/ownership.test.mjs`.
+
+Diagnosis: `opencode api get /api/session/<id>` shows `time.idle` at the end of the turn; the bridge log has no
+`ipc rejected` or `ipc dropped` in the same window.
+
 ### HTTP experiments return `UnauthorizedError`
 
 Verified: the local HTTP API requires the server's bearer authentication. Tokenless `curl` against

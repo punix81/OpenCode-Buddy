@@ -295,10 +295,18 @@ export default {
           // project session must not resurrect its lifetime totals on reconnect.
           const cutoff = snapshotAt - SNAPSHOT_WINDOW_MS;
           const directory = ctx.location?.directory;
-          const page = await withTimeout(
-            ctx.session.list({ ...(typeof directory === 'string' ? { directory } : {}), limit: 20 }),
-            SNAPSHOT_TIMEOUT_MS,
-          );
+          // One retry: a snapshot that silently loses the session leaves the
+          // plugin unable to accept a later location-less terminal event.
+          let page;
+          for (let attempt = 0; attempt < 2 && page === undefined; ++attempt) {
+            page = await withTimeout(
+              ctx.session.list({ ...(typeof directory === 'string' ? { directory } : {}), limit: 20 }),
+              SNAPSHOT_TIMEOUT_MS,
+            );
+          }
+          if (page === undefined) {
+            console.warn('opencode-buddy: session snapshot unavailable; terminal states may be missed');
+          }
           const sessions = Array.isArray(page?.data) ? page.data : [];
           debug(`snapshot sessions=${sessions.length}`);
           for (const session of sessions) {
@@ -313,6 +321,7 @@ export default {
             for (const event of projectSessionSnapshot(session, snapshotAt)) sendSnapshot(event);
           }
         } catch {
+          console.warn('opencode-buddy: session snapshot failed; terminal states may be missed');
           debug('session snapshot skipped');
         }
         return restored;
@@ -476,8 +485,13 @@ export default {
           if (!belongs(event)) continue;
           const session = sessionOf(event);
           if (session !== null) {
-            if (event?.type === 'session.created') ownSessions.add(session);
+            // Any accepted session event proves this instance owns the session,
+            // not only session.created. Execution terminal events carry no
+            // location, so a session learned from a located phase must already
+            // be known when its success/idle event arrives; otherwise the panel
+            // stays on GENERATING forever.
             if (event?.type === 'session.deleted') ownSessions.delete(session);
+            else ownSessions.add(session);
           }
           const projected = projector.project(event);
           debug(`event type=${String(event?.type)} projected=${projected.length}`);
