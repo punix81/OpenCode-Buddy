@@ -99,7 +99,9 @@ The focus session's tool calls are deduplicated by `(messageId, toolId)`:
 ## 5. MCP radar
 
 - `online` and `total` come from the complete plugin list and are carried in both `state.mcp` and
-  `mcp_status`; totals may exceed the detail list (255 max).
+  `mcp_status`; totals may exceed the detail list (255 max). The snapshot is kept **per IPC peer**:
+  the focus session's owner is authoritative. A known owner with no snapshot is `--`, never another
+  peer's list and never `0/0`; a peer's view expires when it disconnects, degrades or goes stale.
 - The radar draws at most eight detail entries. When `total > count`, the screen shows `n/total
   shown` (localized) in addition to the aggregate; this is the only indicator that the graphical
   subset is incomplete.
@@ -107,7 +109,8 @@ The focus session's tool calls are deduplicated by `(messageId, toolId)`:
   configuration explicitly sets `allowRealMcpNames: true`.
 - Status classes: connected, pending, disabled, failed, needs auth, unknown. Connected entries use
   the inner orbit and a filled dot; every other class uses its own square colour on the outer orbit.
-- The MCP frame is sent on its own tick and only when it changes; it never shares the state burst.
+- The MCP frame is sent on its own tick and only when it changes; it never shares the state burst and
+  the bounded fair scheduler caps its delay when STATE/SESSIONS are also due.
 
 ## 6. System
 

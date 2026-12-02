@@ -101,7 +101,16 @@ export type NormalizedEvent =
       cacheWrite?: number;
     }
   | { kind: 'model'; sessionId: string; at: number; model: string; agent: string }
-  | { kind: 'mcp.status'; at: number; online: number; total: number; servers: McpServerState[] }
+  // `peer` is the IPC peer that owns this MCP view. It never reaches the device;
+  // it lets the registry keep one snapshot per peer and pick the focus owner's.
+  | {
+      kind: 'mcp.status';
+      at: number;
+      online: number;
+      total: number;
+      servers: McpServerState[];
+      peer?: number;
+    }
   | { kind: 'opencode.connected'; at: number }
   | { kind: 'opencode.offline'; at: number }
   | { kind: 'opencode.unknown'; at: number };

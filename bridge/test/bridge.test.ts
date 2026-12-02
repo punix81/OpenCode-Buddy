@@ -662,6 +662,14 @@ test('the MCP detail is staggered after the state frame', async () => {
     await bridge.start();
     await simulator.start();
     await settle();
+    // Without a real snapshot MCP is unknown (never 0/0), so provide one.
+    bridge.ingest({
+      kind: 'mcp.status',
+      at: clock.now,
+      online: 1,
+      total: 1,
+      servers: [{ alias: 'MCP-1', status: 'connected' }],
+    });
     bridge.tick(clock.now);
     await settle();
 
@@ -1159,4 +1167,78 @@ test('a resync realigns the outbound sequence to the expected value', async () =
   } finally {
     await bridge.stop();
   }
+});
+
+test('STATE keeps its cadence while SESSIONS changes on every tick', async () => {
+  const [bridgeSide, deviceSide] = MemoryTransport.pair();
+  const clock = { now: 1000 };
+  const bridge = new Bridge({
+    transport: bridgeSide,
+    config: { ...config(), stateIntervalMs: 1000, linkTimeoutMs: 60000, focusHoldMs: 5000 },
+    logger: new NullLogger(),
+    autoTimers: false,
+    now: () => clock.now,
+  });
+  const simulator = new Simulator({
+    transport: deviceSide,
+    logger: new NullLogger(),
+    autoTimers: false,
+    caps: ['config.partial', 'sessions.list'],
+  });
+  try {
+    await bridge.start();
+    await simulator.start();
+    await settle();
+    bridge.tick(clock.now);
+    await settle();
+
+    let states = 0;
+    let sessions = 0;
+    bridge.onState = () => ++states;
+    bridge.onSessions = () => ++sessions;
+    for (const id of ['a', 'b', 'c']) {
+      bridge.ingest({ kind: 'session.started', sessionId: id, at: clock.now });
+      bridge.ingest({ kind: 'phase', sessionId: id, at: clock.now, status: 'working' });
+    }
+
+    const ids = ['a', 'b', 'c'];
+    for (let i = 0; i < 30; ++i) {
+      clock.now += 100;
+      // Every tick changes the window (one session's tokens move).
+      bridge.ingest({
+        kind: 'usage',
+        sessionId: ids[i % ids.length]!,
+        at: clock.now,
+        input: i + 1,
+        output: i,
+      });
+      bridge.tick(clock.now);
+      await settle();
+    }
+
+    assert.ok(states >= 3, `STATE was starved: ${states} frames in 3 s`);
+    assert.ok(sessions > 0, 'the session window still reached the device');
+  } finally {
+    await bridge.stop();
+    await simulator.stop();
+  }
+});
+
+test('a registry alias eviction notifies the bridge owner callback', () => {
+  const [side] = MemoryTransport.pair();
+  const bridge = new Bridge({
+    transport: side,
+    config: config(),
+    logger: new NullLogger(),
+    autoTimers: false,
+  });
+  let evicted: string | null = null;
+  bridge.onSessionEvicted = (sessionId) => {
+    evicted = sessionId;
+  };
+  for (let i = 0; i < 64; ++i) {
+    bridge.ingest({ kind: 'session.started', sessionId: `s${i}`, at: 1000 + i });
+  }
+  bridge.ingest({ kind: 'session.started', sessionId: 's64', at: 2000 });
+  assert.equal(evicted, 's0', 'the oldest inactive session is evicted and reported');
 });

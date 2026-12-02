@@ -3,7 +3,7 @@ import { MetricsManager, type MetricsSnapshot } from '../metrics/metrics.js';
 import { DEFAULT_FOCUS_HOLD_MS, FocusPolicy, type FocusDecision } from './focus.js';
 import { buildSessions } from './sessions.js';
 import { newSession, type McpServerState, type NormalizedEvent, type SessionState } from './types.js';
-import { reduceState, type ReduceContext } from './reducer.js';
+import { isTerminalStatus, reduceState, type ReduceContext } from './reducer.js';
 
 interface McpSnapshot {
   online: number;
@@ -18,25 +18,40 @@ export const SESSION_TTL_MS = 30 * 60 * 1000;
 // minutes after its peer went away even if its last activity is recent.
 export const DETACHED_TTL_MS = 5 * 60 * 1000;
 export const MAX_SESSIONS = 64;
-// Absolute ceiling, even when every session has a pending prompt. A misbehaving
-// local peer must not grow the registry without bound.
-export const HARD_MAX_SESSIONS = 256;
-// The wire alias is S01..S64: the protocol parser rejects anything above S64.
-// A session that cannot get an alias is not added at all rather than sharing one.
+// The wire alias is S01..S64 and is the effective hard limit. An insertion at
+// the cap releases one alias first (detached, then terminal, then oldest
+// inactive); only when every session is indispensable is the event dropped.
 export const MAX_ALIASES = MAX_SESSIONS;
 const MAX_INTERACTION_IDS = 64;
+
+export interface RegistryOptions {
+  // Ownership sync: the source forgets a session the registry had to evict.
+  onEvict?: (sessionId: string) => void;
+  // Every row is protected/manual: the new session cannot be displayed.
+  onSaturated?: (sessionId: string) => void;
+}
 
 export class SessionRegistry {
   private readonly sessions = new Map<string, SessionState>();
   private readonly metrics = new MetricsManager();
   private readonly focus: FocusPolicy;
-  private mcp: McpSnapshot | null = null;
+  private readonly options: RegistryOptions;
+  // One MCP view per IPC peer; 0 is the peerless/mock view. A snapshot is valid
+  // while the peer is alive: the plugin publishes on connect and on change, so
+  // a wall-clock TTL would blank valid data. Peer loss clears the entry.
+  private readonly mcpByPeer = new Map<number, McpSnapshot & { at: number }>();
   private opencode: OpenCodeLink = 'unknown';
   private clients = 0;
   private nextAlias = 1;
+  private saturationCount = 0;
 
-  constructor(holdMs: number = DEFAULT_FOCUS_HOLD_MS) {
+  constructor(holdMs: number = DEFAULT_FOCUS_HOLD_MS, options: RegistryOptions = {}) {
     this.focus = new FocusPolicy(holdMs);
+    this.options = options;
+  }
+
+  get saturated(): number {
+    return this.saturationCount;
   }
 
   private aliasFor(): { alias: string; index: number } | null {
@@ -59,9 +74,25 @@ export class SessionRegistry {
   private ensure(sessionId: string, at: number): SessionState | null {
     let session = this.sessions.get(sessionId);
     if (session === undefined) {
-      const slot = this.aliasFor();
-      // Every alias is taken: drop the event instead of duplicating a row.
-      if (slot === null) return null;
+      let slot = this.aliasFor();
+      if (slot === null) {
+        // Every alias is taken. Release one row before dropping the event, in
+        // the documented order: detached, terminal, oldest inactive. The manual
+        // selection and any pending interaction are never candidates.
+        const victim = this.evictionCandidate();
+        if (victim === null) {
+          ++this.saturationCount;
+          this.options.onSaturated?.(sessionId);
+          return null;
+        }
+        this.evict(victim);
+        slot = this.aliasFor();
+        if (slot === null) {
+          ++this.saturationCount;
+          this.options.onSaturated?.(sessionId);
+          return null;
+        }
+      }
       session = newSession(sessionId, at, slot.alias, slot.index);
       this.sessions.set(sessionId, session);
     }
@@ -70,6 +101,38 @@ export class SessionRegistry {
     session.disconnected = false;
     session.detachedAt = null;
     return session;
+  }
+
+  private evictionCandidate(): SessionState | null {
+    const manual = this.focus.manualId === null ? undefined : this.sessions.get(this.focus.manualId);
+    const protectedManual = manual !== undefined && !manual.disconnected ? manual.id : null;
+    const candidates = [...this.sessions.values()].filter(
+      (session) =>
+        session.id !== protectedManual &&
+        session.pendingPermissions === 0 &&
+        session.pendingQuestions === 0,
+    );
+    const byAge = (left: SessionState, right: SessionState): number =>
+      left.updatedAt - right.updatedAt || left.aliasIndex - right.aliasIndex;
+
+    const detached = candidates.filter((session) => session.disconnected).sort(byAge);
+    if (detached.length > 0) return detached[0]!;
+
+    const terminal = candidates
+      .filter((session) => isTerminalStatus(session.status) || session.terminalAt !== null)
+      .sort(byAge);
+    if (terminal.length > 0) return terminal[0]!;
+
+    const inactive = candidates
+      .filter((session) => session.status === 'idle' || session.status === 'offline')
+      .sort(byAge);
+    return inactive[0] ?? null;
+  }
+
+  private evict(session: SessionState): void {
+    this.sessions.delete(session.id);
+    this.metrics.removeSession(session.id);
+    this.options.onEvict?.(session.id);
   }
 
   setClients(count: number): void {
@@ -84,14 +147,19 @@ export class SessionRegistry {
       case 'opencode.offline':
         this.opencode = 'offline';
         // Old MCP values must never look current once OpenCode is gone.
-        this.mcp = null;
+        this.mcpByPeer.clear();
         return;
       case 'opencode.unknown':
         this.opencode = 'unknown';
-        this.mcp = null;
+        this.mcpByPeer.clear();
         return;
       case 'mcp.status':
-        this.mcp = { online: event.online, total: event.total, servers: event.servers };
+        this.mcpByPeer.set(event.peer ?? 0, {
+          online: event.online,
+          total: event.total,
+          servers: event.servers,
+          at: event.at,
+        });
         return;
       case 'session.detached': {
         const session = this.sessions.get(event.sessionId);
@@ -293,6 +361,7 @@ export class SessionRegistry {
         if (session.detachedAt !== null && now - session.detachedAt > DETACHED_TTL_MS) {
           this.sessions.delete(id);
           this.metrics.removeSession(id);
+          this.options.onEvict?.(id);
         }
         continue;
       }
@@ -300,30 +369,10 @@ export class SessionRegistry {
       if (now - session.updatedAt <= SESSION_TTL_MS) continue;
       this.sessions.delete(id);
       this.metrics.removeSession(id);
+      this.options.onEvict?.(id);
     }
-    if (this.sessions.size <= MAX_SESSIONS) return;
-    const oldest = [...this.sessions.entries()]
-      .filter(([, session]) => session.pendingPermissions === 0 && session.pendingQuestions === 0)
-      .sort((a, b) => {
-        // Detached rows are evicted before any live session.
-        const left = a[1].disconnected ? 0 : 1;
-        const right = b[1].disconnected ? 0 : 1;
-        if (left !== right) return left - right;
-        return a[1].updatedAt - b[1].updatedAt;
-      })
-      .slice(0, this.sessions.size - MAX_SESSIONS);
-    for (const [id] of oldest) {
-      this.sessions.delete(id);
-      this.metrics.removeSession(id);
-    }
-    if (this.sessions.size <= HARD_MAX_SESSIONS) return;
-    const overflow = [...this.sessions.entries()]
-      .sort((a, b) => a[1].updatedAt - b[1].updatedAt)
-      .slice(0, this.sessions.size - HARD_MAX_SESSIONS);
-    for (const [id] of overflow) {
-      this.sessions.delete(id);
-      this.metrics.removeSession(id);
-    }
+    // The alias pool enforces the 64-session limit at insertion. There is no
+    // separate overflow eviction path: a row is only removed here by TTL.
   }
 
   list(): SessionState[] {
@@ -343,18 +392,55 @@ export class SessionRegistry {
     return this.focus.mode;
   }
 
-  mcpStatus(source: Source): McpStatusData {
-    if (this.mcp === null) {
-      return { online: 0, total: 0, servers: [], source };
+  // The focus owner's MCP view wins. No owner (no session) is unambiguous only
+  // when a single peer is connected; with several peers the screen stays unknown
+  // rather than mixing two lists. A known owner without a snapshot is unknown,
+  // never another peer's data.
+  private mcpFor(
+    decision: FocusDecision,
+    sessions: readonly SessionState[],
+    source: Source,
+  ): McpStatusData | null {
+    const focus = decision.focusId === null
+      ? null
+      : sessions.find((session) => session.id === decision.focusId) ?? null;
+    const peer = focus?.peer ?? null;
+    let snapshot: McpSnapshot | undefined;
+    if (peer !== null) {
+      snapshot = this.mcpByPeer.get(peer);
+    } else if (focus === null) {
+      snapshot = this.mcpByPeer.get(0);
+      if (snapshot === undefined && this.mcpByPeer.size === 1) {
+        snapshot = [...this.mcpByPeer.values()][0];
+      }
+    } else {
+      snapshot = this.mcpByPeer.get(0);
     }
-    return { ...this.mcp, source };
+    if (snapshot === undefined) return null;
+    return { online: snapshot.online, total: snapshot.total, servers: snapshot.servers, source };
   }
 
-  snapshot(context: ReduceContext): StateData {
+  clearMcp(peer: number): void {
+    this.mcpByPeer.delete(peer);
+  }
+
+  snapshotWithMcp(context: ReduceContext): { state: StateData; mcp: McpStatusData | null } {
     this.prune(context.now);
     const sessions = this.list();
     const decision = this.focus.decide(sessions, context.now);
-    return reduceState(sessions, this.mcpStatus(context.source), this.opencode, context, decision);
+    const mcp = this.mcpFor(decision, sessions, context.source);
+    return {
+      state: reduceState(sessions, mcp, this.opencode, context, decision),
+      mcp,
+    };
+  }
+
+  snapshot(context: ReduceContext): StateData {
+    return this.snapshotWithMcp(context).state;
+  }
+
+  mcpStatus(context: ReduceContext): McpStatusData | null {
+    return this.snapshotWithMcp(context).mcp;
   }
 
   // The bounded session window for the SESSIONS dashboard. It shares the focus

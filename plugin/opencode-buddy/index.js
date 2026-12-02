@@ -199,6 +199,10 @@ export default {
     let sourceController = null;
     let resubscribeTimer = null;
     let resubscribeDelay = RECONNECT_MIN_MS;
+    // Set when the event stream ends: permissions (and the session/MCP lists)
+    // may have changed while nothing was observed, so a fresh snapshot runs
+    // once the subscription is healthy again.
+    let resnapshotPending = false;
 
     const enqueue = (line) => {
       queue.push(line);
@@ -316,7 +320,10 @@ export default {
             if (typeof updated === 'number' && updated < cutoff) continue;
             if (typeof session?.id === 'string') {
               ownSessions.add(session.id);
-              if (restored.length < 8) restored.push(session.id);
+              // Every session the list returned gets its permissions reconciled.
+              // The API call itself is bounded by the page limit (20); the old
+              // hard-coded 8 silently left later prompts unreachable.
+              restored.push(session.id);
             }
             for (const event of projectSessionSnapshot(session, snapshotAt)) sendSnapshot(event);
           }
@@ -413,6 +420,8 @@ export default {
           queue = [];
         }
         snapshotPending = true;
+        // The connect snapshot is fresh and covers any degraded gap.
+        resnapshotPending = false;
         debug(`connected generation=${gen}`);
         sendNow({
           v: IPC_VERSION,
@@ -459,6 +468,7 @@ export default {
     const setSource = (status) => {
       if (sourceState === status) return;
       sourceState = status;
+      if (status === 'degraded') resnapshotPending = true;
       debug(`event source ${status}`);
       sendNow({ type: 'source', status, at: Date.now() });
     };
@@ -481,6 +491,21 @@ export default {
       try {
         setSource('ok');
         resubscribeDelay = RECONNECT_MIN_MS;
+        if (resnapshotPending && connected) {
+          resnapshotPending = false;
+          // Queue live events while the reconciliation snapshot is in flight;
+          // the snapshot is newer than anything missed during the outage.
+          snapshotPending = true;
+          const gen = generation;
+          try {
+            await takeSnapshot(gen);
+          } finally {
+            if (connected && gen === generation) {
+              snapshotPending = false;
+              flush();
+            }
+          }
+        }
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           if (!belongs(event)) continue;
           const session = sessionOf(event);

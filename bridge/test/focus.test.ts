@@ -177,3 +177,79 @@ test('reset (device preference reset, bridge restart) returns to AUTO', () => {
   assert.equal(decision.manualId, null);
   assert.equal(policy.mode, 'auto');
 });
+
+test('MANUAL keeps a permission on the pinned session over a question elsewhere', () => {
+  const policy = new FocusPolicy(5000);
+  const sessions = [
+    session('a', 1, 200, { status: 'working' }),
+    session('b', 2, 100, { status: 'working' }),
+  ];
+  policy.decide(sessions, 1000);
+  policy.nextSession(sessions, 1000);
+
+  const pending = [
+    session('a', 1, 300, { status: 'working', pendingQuestions: 1 }),
+    session('b', 2, 200, { status: 'working', pendingPermissions: 1 }),
+  ];
+  const decision = policy.decide(pending, 1300);
+  assert.equal(decision.mode, 'manual');
+  assert.equal(decision.manualId, 'b');
+  assert.equal(decision.focusId, 'b', 'the pinned permission is not replaced by a question');
+  assert.equal(decision.override, false);
+});
+
+test('a higher-priority permission elsewhere overrides a question on the pin', () => {
+  const policy = new FocusPolicy(5000);
+  const sessions = [
+    session('a', 1, 200, { status: 'working' }),
+    session('b', 2, 100, { status: 'working' }),
+  ];
+  policy.decide(sessions, 1000);
+  policy.nextSession(sessions, 1000);
+
+  const pending = [
+    session('a', 1, 300, { status: 'working', pendingPermissions: 1 }),
+    session('b', 2, 200, { status: 'working', pendingQuestions: 1 }),
+  ];
+  const decision = policy.decide(pending, 1300);
+  assert.equal(decision.manualId, 'b');
+  assert.equal(decision.focusId, 'a');
+  assert.equal(decision.override, true);
+});
+
+test('two permissions: the manual pin wins an equal priority deterministically', () => {
+  const policy = new FocusPolicy(5000);
+  const sessions = [
+    session('a', 1, 200, { status: 'working' }),
+    session('b', 2, 100, { status: 'working' }),
+  ];
+  policy.decide(sessions, 1000);
+  policy.nextSession(sessions, 1000);
+
+  const pending = [
+    session('a', 1, 300, { status: 'working', pendingPermissions: 1 }),
+    session('b', 2, 400, { status: 'working', pendingPermissions: 1 }),
+  ];
+  const decision = policy.decide(pending, 1300);
+  assert.equal(decision.focusId, 'b');
+  assert.equal(decision.manualId, 'b');
+  assert.equal(decision.override, false);
+});
+
+test('resolving the interactions restores the manual pin without another gesture', () => {
+  const policy = new FocusPolicy(5000);
+  const sessions = [
+    session('a', 1, 200, { status: 'working' }),
+    session('b', 2, 100, { status: 'working' }),
+  ];
+  policy.decide(sessions, 1000);
+  policy.nextSession(sessions, 1000);
+
+  const override = [
+    session('a', 1, 300, { status: 'working', pendingPermissions: 1 }),
+    session('b', 2, 200, { status: 'working' }),
+  ];
+  assert.equal(policy.decide(override, 1300).focusId, 'a');
+  assert.equal(policy.decide(sessions, 1400).focusId, 'b');
+  assert.equal(policy.decide(sessions, 1500).override, false);
+});

@@ -6,6 +6,7 @@ import { ipcPaths, type IpcPaths } from '../ipc/paths.js';
 import { IpcServer } from '../ipc/server.js';
 import type { Logger } from '../logger.js';
 import { normalizeEvent } from '../normalize/normalizer.js';
+import { ERROR_TTL_MS, INTERRUPTED_TTL_MS, SUCCESS_TTL_MS } from '../state/reducer.js';
 import type { NormalizedEvent } from '../state/types.js';
 
 // The plugin writes at least one heartbeat per beat interval; three missed beats
@@ -20,11 +21,22 @@ export const MAX_SESSIONS_PER_PEER = 64;
 // start of a long-running execution (session.time.busy).
 export const MAX_FUTURE_EVENT_SKEW_MS = 5 * 60 * 1000;
 
+function defaultTerminalTtlMs(status: 'success' | 'error' | 'interrupted'): number {
+  if (status === 'success') return SUCCESS_TTL_MS;
+  if (status === 'error') return ERROR_TTL_MS;
+  return INTERRUPTED_TTL_MS;
+}
+
 export interface LiveSourceOptions {
   bridge: Bridge;
   config: BridgeConfig;
   logger: Logger;
   paths?: IpcPaths;
+  // Test seams only: production uses the exported constants. They let a test
+  // prove the stale/degraded peer rules without a 15 s wait.
+  staleMs?: number;
+  watchdogMs?: number;
+  terminalTtlMs?: (status: 'success' | 'error' | 'interrupted') => number;
 }
 
 export interface LiveStatus {
@@ -57,12 +69,28 @@ export class LiveSource {
   private readonly versions = new Map<number, string>();
   private readonly sessionsByPeer = new Map<number, Set<string>>();
   private readonly owners = new Map<string, number>();
-  private readonly terminal = new Set<string>();
+  private readonly terminal = new Map<string, { status: 'success' | 'error' | 'interrupted'; at: number }>();
+  private readonly pendingDetach = new Map<string, NodeJS.Timeout>();
+  private readonly staleMs: number;
+  private readonly watchdogMs: number;
+  private readonly terminalTtlMs: (status: 'success' | 'error' | 'interrupted') => number;
   private watchdog: NodeJS.Timeout | null = null;
+  private stopping = false;
   private opencode: 'connected' | 'offline' | 'unknown' = 'unknown';
 
   constructor(private readonly options: LiveSourceOptions) {
+    this.staleMs = options.staleMs ?? LIVE_STALE_MS;
+    this.watchdogMs = options.watchdogMs ?? LIVE_WATCHDOG_MS;
+    this.terminalTtlMs = options.terminalTtlMs ?? defaultTerminalTtlMs;
     this.paths = options.paths ?? ipcPaths();
+    // The registry owns the 64-alias bound; when it evicts a row, the source
+    // must stop claiming ownership so a late event cannot resurrect a ghost.
+    this.options.bridge.onSessionEvicted = (sessionId) => {
+      this.cancelPendingDetach(sessionId);
+      const peer = this.owners.get(sessionId);
+      this.forget(sessionId);
+      if (peer !== undefined) this.sessionsByPeer.get(peer)?.delete(sessionId);
+    };
     this.server = new IpcServer({
       paths: this.paths,
       logger: options.logger,
@@ -88,14 +116,17 @@ export class LiveSource {
   }
 
   async start(): Promise<void> {
+    this.stopping = false;
     await this.server.start();
-    this.watchdog = setInterval(() => this.checkStale(), LIVE_WATCHDOG_MS);
+    this.watchdog = setInterval(() => this.checkStale(), this.watchdogMs);
     this.watchdog.unref();
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.watchdog !== null) clearInterval(this.watchdog);
     this.watchdog = null;
+    for (const sessionId of [...this.pendingDetach.keys()]) this.cancelPendingDetach(sessionId);
     for (const peer of [...this.peers.keys()]) this.dropPeer(peer, 'shutdown');
     this.setOpenCode('offline');
     await this.server.stop();
@@ -175,7 +206,7 @@ export class LiveSource {
   private checkStale(): void {
     const now = Date.now();
     for (const [peer, state] of this.peers) {
-      if (now - state.lastSeen <= LIVE_STALE_MS) continue;
+      if (now - state.lastSeen <= this.staleMs) continue;
       this.options.logger.warn(`opencode peer=${peer} silent, dropped`);
       this.dropPeer(peer, 'stale');
     }
@@ -193,20 +224,52 @@ export class LiveSource {
   }
 
   // Terminal notifications stay on screen for their TTL even when OpenCode goes
-  // away right after them; every other session of that peer is detached, not
-  // deleted: the SESSIONS screen keeps showing it as OFFLINE until its TTL, but
-  // it stops taking focus and never keeps an unresolvable prompt.
+  // away right after them; every other session of that peer is detached at once.
+  // A terminal session is detached when its notification expires, never left
+  // connected to a peer that no longer exists. Ownership is forgotten
+  // immediately so a returning or different peer can re-own the id; a new event
+  // cancels the pending detach.
   private closePeerSessions(peer: number, reason: string): void {
+    // A peer's MCP view is only valid while that peer is alive; clear it before
+    // the focus falls back to another peer.
+    this.options.bridge.clearMcp?.(peer);
     const sessions = this.sessionsByPeer.get(peer);
     if (sessions === undefined) return;
     for (const sessionId of [...sessions]) {
-      if (!this.terminal.has(sessionId)) {
+      const info = this.terminal.get(sessionId);
+      const remaining = info === undefined
+        ? 0
+        : info.at + this.terminalTtlMs(info.status) - Date.now();
+      if (!this.stopping && info !== undefined && remaining > 0) {
+        this.scheduleDetach(sessionId, remaining, reason);
+        this.forget(sessionId);
+      } else {
         this.options.logger.debug(`session detached reason=${reason}`);
         this.options.bridge.ingest({ kind: 'session.detached', sessionId, at: Date.now() });
+        this.forget(sessionId);
       }
-      this.forget(sessionId);
     }
     sessions.clear();
+  }
+
+  private scheduleDetach(sessionId: string, delayMs: number, reason: string): void {
+    this.cancelPendingDetach(sessionId);
+    const timer = setTimeout(() => {
+      this.pendingDetach.delete(sessionId);
+      if (this.stopping) return;
+      this.options.logger.debug(`session detached reason=${reason} after terminal ttl`);
+      this.options.bridge.ingest({ kind: 'session.detached', sessionId, at: Date.now() });
+      this.terminal.delete(sessionId);
+    }, Math.max(1, delayMs));
+    timer.unref?.();
+    this.pendingDetach.set(sessionId, timer);
+  }
+
+  private cancelPendingDetach(sessionId: string): void {
+    const timer = this.pendingDetach.get(sessionId);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.pendingDetach.delete(sessionId);
   }
 
   private publishClients(): void {
@@ -222,6 +285,7 @@ export class LiveSource {
   // not know yet, so the caller can report its provenance after the event that
   // created the session has been ingested.
   private own(peer: number, sessionId: string): boolean {
+    this.cancelPendingDetach(sessionId);
     let sessions = this.sessionsByPeer.get(peer);
     if (sessions === undefined) {
       sessions = new Set<string>();
@@ -278,6 +342,15 @@ export class LiveSource {
   }
 
   private onEvent(peer: number, raw: Record<string, unknown>): void {
+    const peerState = this.peers.get(peer);
+    if (peerState === undefined) {
+      this.options.logger.warn('event from an unknown or disconnected peer, dropped');
+      return;
+    }
+    if (peerState.health !== 'ok') {
+      this.options.logger.warn('event from a degraded peer, dropped');
+      return;
+    }
     this.touch(peer);
     const clamped = this.clampTimestamp(raw);
     this.options.logger.debug(`event kind=${String(clamped['kind'])}`);
@@ -297,24 +370,32 @@ export class LiveSource {
 
     if (event.kind !== 'mcp.status' && 'sessionId' in event) {
       const sessionId = event.sessionId;
+      const owner = this.owners.get(sessionId);
       if (event.kind === 'session.closed') {
+        // Only the owner may close its session. A close from another peer (or a
+        // duplicate close after the owner forgot it) must not delete a row.
+        if (owner !== peer) {
+          this.options.logger.warn('session close from a non-owner, dropped');
+          return;
+        }
+        this.cancelPendingDetach(sessionId);
         this.forget(sessionId);
         this.sessionsByPeer.get(peer)?.delete(sessionId);
         this.options.bridge.ingest(event);
         return;
       }
-      const owner = this.owners.get(sessionId);
       if (owner !== undefined && owner !== peer) {
         this.options.logger.warn('session owned by another peer, dropped');
         return;
       }
+      this.cancelPendingDetach(sessionId);
       const newlyOwned = this.own(peer, sessionId);
-      if (
-        event.kind === 'execution.succeeded' ||
-        event.kind === 'execution.failed' ||
-        event.kind === 'execution.interrupted'
-      ) {
-        this.terminal.add(sessionId);
+      if (event.kind === 'execution.succeeded') {
+        this.terminal.set(sessionId, { status: 'success', at: event.at });
+      } else if (event.kind === 'execution.failed') {
+        this.terminal.set(sessionId, { status: 'error', at: event.at });
+      } else if (event.kind === 'execution.interrupted') {
+        this.terminal.set(sessionId, { status: 'interrupted', at: event.at });
       } else if (event.kind === 'execution.started' || event.kind === 'phase') {
         this.terminal.delete(sessionId);
       }
@@ -331,6 +412,11 @@ export class LiveSource {
           peer,
         });
       }
+      return;
+    }
+
+    if (event.kind === 'mcp.status') {
+      this.options.bridge.ingest({ ...event, peer });
       return;
     }
 

@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { SessionRegistry } from '../src/state/registry.js';
 import type { ReduceContext } from '../src/state/reducer.js';
-import { SESSION_TTL_MS } from '../src/state/registry.js';
+import { DETACHED_TTL_MS, MAX_SESSIONS, SESSION_TTL_MS } from '../src/state/registry.js';
 
 const ctx = (now: number): ReduceContext => ({
   now,
@@ -285,7 +285,9 @@ test('offline OpenCode clears MCP values but keeps a terminal notification', () 
 
   const state = registry.snapshot(ctx(2200));
   assert.equal(state.status, 'success');
-  assert.deepEqual(state.mcp, { online: 0, total: 0 });
+  // Unknown is not zero configured servers: the field is omitted and the
+  // firmware renders `--`.
+  assert.equal(state.mcp, undefined);
 
   const expired = registry.snapshot(ctx(2000 + 4001));
   assert.equal(expired.status, 'offline');
@@ -315,13 +317,14 @@ test('an inactive session is pruned after its TTL instead of growing the registr
   assert.equal(expired.activeSessions, 0);
 });
 
-test('the registry has a hard ceiling even when every session has a pending prompt', () => {
+test('the registry stops at 64 when every session has a pending prompt', () => {
   const registry = liveRegistry();
   for (let i = 0; i < 300; ++i) {
     registry.apply({ kind: 'permission.asked', sessionId: `s${i}`, at: 1000 + i });
   }
   const state = registry.snapshot(ctx(2000));
-  assert.ok(registry.list().length <= 256, `sessions=${registry.list().length}`);
+  assert.equal(registry.list().length, MAX_SESSIONS);
+  assert.equal(registry.saturated, 300 - MAX_SESSIONS);
   assert.ok((state.pendingPermissions ?? 0) <= 255, 'the snapshot counter stays bounded');
 });
 
@@ -358,4 +361,56 @@ test('aliases stay within S01..S64 after a session is closed', () => {
   for (const alias of aliases) {
     assert.match(alias, /^S(0[1-9]|[1-5][0-9]|6[0-4])$/);
   }
+});
+
+test('the face and the metrics follow the same manually selected session', () => {
+  const registry = liveRegistry();
+  registry.apply({ kind: 'session.started', sessionId: 'a', at: 1000 });
+  registry.apply({ kind: 'usage', sessionId: 'a', at: 1001, input: 10, output: 5 });
+  registry.apply({ kind: 'model', sessionId: 'a', at: 1002, model: 'Model-A', agent: 'build' });
+  registry.apply({ kind: 'session.started', sessionId: 'b', at: 1003 });
+  registry.apply({ kind: 'phase', sessionId: 'b', at: 1004, status: 'working' });
+  registry.apply({ kind: 'usage', sessionId: 'b', at: 1005, input: 99, output: 1 });
+  registry.apply({ kind: 'model', sessionId: 'b', at: 1006, model: 'Model-B', agent: 'build' });
+
+  // AUTO focuses the working session b; one triple moves to a (MANUAL).
+  registry.snapshot(ctx(1050));
+  registry.nextFocus(1100);
+  const manual = registry.snapshot(ctx(1200));
+  assert.equal(manual.status, 'idle');
+  assert.equal(manual.model, 'Model-A');
+  assert.equal(manual.tokens?.input, 10);
+  assert.equal(manual.tokens?.output, 5);
+  assert.equal(manual.activeSessions, 1);
+
+  // A prompt in b overrides the pin: face and metrics switch together.
+  registry.apply({ kind: 'permission.asked', sessionId: 'b', at: 1300 });
+  const override = registry.snapshot(ctx(1400));
+  assert.equal(override.status, 'permission_required');
+  assert.equal(override.model, 'Model-B');
+  assert.equal(override.tokens?.input, 99);
+  assert.equal(override.pendingPermissions, 1);
+});
+
+test('a manual pin falls back to AUTO when its session is detached', () => {
+  const registry = liveRegistry();
+  registry.apply({ kind: 'session.started', sessionId: 'a', at: 1000 });
+  registry.apply({ kind: 'session.started', sessionId: 'b', at: 1001 });
+  registry.apply({ kind: 'phase', sessionId: 'b', at: 1002, status: 'working' });
+  registry.snapshot(ctx(1050));
+  registry.nextFocus(1100);
+  assert.equal(registry.snapshot(ctx(1200)).status, 'idle', 'the manual pin is a, which is idle');
+  registry.apply({ kind: 'session.detached', sessionId: 'a', at: 1300 });
+  const state = registry.snapshot(ctx(1400));
+  assert.equal(state.status, 'working');
+  assert.equal(state.activeSessions, 1);
+});
+
+test('a detached session is pruned after its own TTL', () => {
+  const registry = liveRegistry();
+  registry.apply({ kind: 'session.started', sessionId: 'a', at: 1000 });
+  registry.apply({ kind: 'session.detached', sessionId: 'a', at: 1000 });
+  assert.equal(registry.list().length, 1);
+  registry.snapshot(ctx(1000 + DETACHED_TTL_MS + 1));
+  assert.equal(registry.list().length, 0);
 });

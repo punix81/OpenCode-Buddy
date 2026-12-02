@@ -169,13 +169,25 @@ export function reduceState(
   context: ReduceContext,
   decision?: FocusDecision,
 ): StateData {
-  const status = aggregateStatus(sessions, context.now, context.bridge, opencode, context.source);
   const focus = decision !== undefined
     ? (decision.focusId === null
       ? null
       : sessions.find((session) => session.id === decision.focusId) ?? null)
     : focusSession(sessions, context.now);
   const effective = focus === null ? 'idle' : effectiveStatus(focus, context.now);
+
+  // The face and the metrics describe the same effective session. The global
+  // aggregate is only the fallback when no session is selected: using it for the
+  // face while the metrics follow a manual focus showed WORKING with another
+  // session's tokens. Terminal notifications and OFFLINE keep their precedence.
+  const globalStatus = aggregateStatus(sessions, context.now, context.bridge, opencode, context.source);
+  const linkOffline = context.bridge !== 'ready' ||
+    (context.source === 'live' && opencode !== 'connected');
+  const status: Status = focus === null
+    ? globalStatus
+    : effective === 'offline' || (!isTerminal(effective) && linkOffline)
+      ? 'offline'
+      : effective;
 
   let activeSessions = 0;
   let pendingPermissions = 0;

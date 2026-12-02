@@ -184,7 +184,15 @@ export function normalizeEvent(raw: unknown): NormalizedEvent | null {
         // The plugin path validates this; the generic path must agree or the
         // radar can show more connected servers than the total.
         if (online > total || parsed.length > total) return null;
-        return { kind: 'mcp.status', at, online, total, servers: parsed };
+        const peer = raw['peer'];
+        return {
+          kind: 'mcp.status',
+          at,
+          online,
+          total,
+          servers: parsed,
+          ...(peer === undefined ? {} : { peer: integer(peer, 1, 65535) }),
+        };
       }
       default:
         return null;

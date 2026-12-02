@@ -140,14 +140,20 @@ export class FocusPolicy {
         this.overrideValue = false;
         return this.decideAuto(sessions, now);
       }
+      // The manual session takes part in the comparison: a permission or a
+      // question on the pinned session is as real as one on another session.
+      // Only a strictly higher interaction priority overrides the pin; an equal
+      // priority leaves the user's selection in place. This keeps the rule
+      // deterministic when several prompts are pending at once.
       const pending = live.filter(
-        (session) =>
-          session.id !== manual.id &&
-          (session.pendingPermissions > 0 || session.pendingQuestions > 0),
+        (session) => session.pendingPermissions > 0 || session.pendingQuestions > 0,
       );
       const interaction = bestOf(pending, now);
-      const focusId = interaction === null ? manual.id : interaction.session.id;
-      this.overrideValue = interaction !== null;
+      const manualPending = manual.pendingPermissions > 0 || manual.pendingQuestions > 0;
+      const manualRank = manualPending ? statusPriority(effectiveStatus(manual, now)) : Number.POSITIVE_INFINITY;
+      const override = interaction !== null && interaction.priority < manualRank;
+      const focusId = override && interaction !== null ? interaction.session.id : manual.id;
+      this.overrideValue = override;
       if (focusId !== this.focusIdValue) {
         this.focusIdValue = focusId;
         this.lastSwitchAt = now;

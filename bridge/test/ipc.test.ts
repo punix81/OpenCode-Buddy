@@ -35,6 +35,10 @@ function connect(path: string): Promise<Socket> {
   });
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function closed(socket: Socket): Promise<void> {
   return new Promise((resolve) => {
     if (socket.destroyed) {
@@ -676,6 +680,351 @@ test('lock helpers reject malformed owners and keep our own lock', async () => {
     await rm(paths.lockFile, { force: true });
     assert.doesNotThrow(() => assertNoOtherBridge(paths));
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a peer cannot close a session owned by another peer', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+  } as unknown as Bridge;
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const owner = await connect(paths.socket);
+  const other = await connect(paths.socket);
+  const event = (value: Record<string, unknown>): string =>
+    frame({ v: 1, type: 'event', event: value });
+  try {
+    owner.write(hello(token));
+    other.write(hello(token));
+    await sleep(30);
+    owner.write(event({ kind: 'usage', sessionId: 'ses_a', at: 1, input: 1 }));
+    await sleep(40);
+
+    other.write(event({ kind: 'session.closed', sessionId: 'ses_a', at: 2 }));
+    await sleep(60);
+    assert.equal(
+      events.filter((item) => item.kind === 'session.closed' && item.sessionId === 'ses_a').length,
+      0,
+      'a non-owner close is dropped',
+    );
+
+    // Ownership is intact: the owner can still update the session.
+    owner.write(event({ kind: 'usage', sessionId: 'ses_a', at: 3, input: 2 }));
+    await sleep(40);
+    assert.ok(
+      events.some((item) =>
+        item.kind === 'usage' && item.sessionId === 'ses_a' && item.input === 2),
+      'the owner still owns the session',
+    );
+
+    owner.write(event({ kind: 'session.closed', sessionId: 'ses_a', at: 4 }));
+    await sleep(60);
+    assert.equal(
+      events.filter((item) => item.kind === 'session.closed' && item.sessionId === 'ses_a').length,
+      1,
+      'the owner close is forwarded exactly once',
+    );
+  } finally {
+    owner.destroy();
+    other.destroy();
+    await live.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('events from a stale peer are dropped', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+  } as unknown as Bridge;
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+    staleMs: 60,
+    watchdogMs: 10,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const peer = await connect(paths.socket);
+  const event = (value: Record<string, unknown>): string =>
+    frame({ v: 1, type: 'event', event: value });
+  try {
+    peer.write(hello(token));
+    peer.write(event({ kind: 'usage', sessionId: 'ses_stale', at: 1, input: 1 }));
+    await sleep(120);
+    assert.equal(live.status.connected, false, 'the silent peer was dropped');
+
+    peer.write(event({ kind: 'usage', sessionId: 'ses_stale', at: 2, input: 2 }));
+    await sleep(60);
+    const usages = events.filter(
+      (item) => item.kind === 'usage' && item.sessionId === 'ses_stale',
+    ) as { input?: number }[];
+    assert.equal(usages.length, 1, 'a late event from a stale peer is dropped');
+    assert.equal(usages[0]?.input, 1);
+  } finally {
+    peer.destroy();
+    await live.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('events from a degraded peer are dropped until it recovers', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+  } as unknown as Bridge;
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const peer = await connect(paths.socket);
+  const event = (value: Record<string, unknown>): string =>
+    frame({ v: 1, type: 'event', event: value });
+  try {
+    peer.write(hello(token));
+    await sleep(30);
+    peer.write(frame({ v: 1, type: 'source', status: 'degraded', at: 2 }));
+    await sleep(30);
+    peer.write(event({ kind: 'usage', sessionId: 'ses_deg', at: 3, input: 1 }));
+    await sleep(60);
+    assert.equal(
+      events.filter((item) => item.kind === 'usage' && item.sessionId === 'ses_deg').length,
+      0,
+      'a degraded source cannot inject a live event',
+    );
+
+    peer.write(frame({ v: 1, type: 'source', status: 'ok', at: 4 }));
+    peer.write(event({ kind: 'usage', sessionId: 'ses_deg', at: 5, input: 2 }));
+    await sleep(60);
+    assert.ok(
+      events.some((item) =>
+        item.kind === 'usage' && item.sessionId === 'ses_deg' && item.input === 2),
+      'events resume after the source recovers',
+    );
+  } finally {
+    peer.destroy();
+    await live.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a terminal notification is detached when its TTL expires', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+  } as unknown as Bridge;
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+    terminalTtlMs: () => 80,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const peer = await connect(paths.socket);
+  const event = (value: Record<string, unknown>): string =>
+    frame({ v: 1, type: 'event', event: value });
+  try {
+    const now = Date.now();
+    peer.write(hello(token));
+    peer.write(event({ kind: 'execution.started', sessionId: 'ses_done', at: now }));
+    peer.write(event({ kind: 'execution.succeeded', sessionId: 'ses_done', at: now + 1 }));
+    await sleep(40);
+    peer.destroy();
+    await sleep(20);
+    assert.equal(
+      events.filter((item) => item.kind === 'session.detached').length,
+      0,
+      'the notification is still alive before its TTL',
+    );
+    await sleep(100);
+    assert.ok(
+      events.some((item) => item.kind === 'session.detached' && item.sessionId === 'ses_done'),
+      'the finished session is detached after its notification TTL',
+    );
+  } finally {
+    peer.destroy();
+    await live.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a new event cancels a pending terminal detach', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+  } as unknown as Bridge;
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+    terminalTtlMs: () => 80,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const first = await connect(paths.socket);
+  const second = await connect(paths.socket);
+  const event = (value: Record<string, unknown>): string =>
+    frame({ v: 1, type: 'event', event: value });
+  try {
+    const now = Date.now();
+    first.write(hello(token));
+    second.write(hello(token));
+    first.write(event({ kind: 'execution.started', sessionId: 'ses_done', at: now }));
+    first.write(event({ kind: 'execution.succeeded', sessionId: 'ses_done', at: now + 1 }));
+    await sleep(40);
+    first.destroy();
+    await sleep(10);
+    // The returning peer re-owns the id before the timer fires.
+    second.write(event({ kind: 'usage', sessionId: 'ses_done', at: now + 2, input: 1 }));
+    await sleep(120);
+    assert.equal(
+      events.filter((item) => item.kind === 'session.detached').length,
+      0,
+      'a re-owned session is not detached by the old timer',
+    );
+  } finally {
+    second.destroy();
+    await live.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a peer MCP view is cleared when that peer disconnects or degrades', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const cleared: number[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+    clearMcp: (peer: number) => cleared.push(peer),
+  } as unknown as Bridge;
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const first = await connect(paths.socket);
+  const second = await connect(paths.socket);
+  const mcp = (name: string): string =>
+    frame({
+      v: 1,
+      type: 'event',
+      event: { kind: 'mcp.status', at: 1, servers: [{ name, status: 'connected' }] },
+    });
+  try {
+    first.write(hello(token));
+    second.write(hello(token));
+    await sleep(30);
+    // The same real name on two peers shares one privacy alias, never the name.
+    first.write(mcp('shared-server'));
+    second.write(mcp('shared-server'));
+    await sleep(80);
+    const snapshots = events.filter((event) => event.kind === 'mcp.status');
+    assert.equal(snapshots.length, 2);
+    for (const snapshot of snapshots) {
+      assert.equal(snapshot.servers[0]?.alias, 'MCP-1');
+      assert.equal((snapshot as { peer?: number }).peer !== undefined, true);
+    }
+    assert.ok(!JSON.stringify(events).includes('shared-server'));
+
+    first.destroy();
+    await sleep(80);
+    assert.ok(cleared.includes(1), 'the disconnected peer MCP view is cleared');
+
+    second.write(frame({ v: 1, type: 'source', status: 'degraded', at: 2 }));
+    await sleep(60);
+    assert.ok(cleared.includes(2), 'the degraded peer MCP view is cleared');
+  } finally {
+    first.destroy();
+    second.destroy();
+    await live.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a registry eviction notifies the source and frees the session ownership', async () => {
+  const dir = await tempDir();
+  const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
+  const events: NormalizedEvent[] = [];
+  const bridge = {
+    ingest: (event: NormalizedEvent) => events.push(event),
+    setOpenCodeVersion: () => undefined,
+    setClients: () => undefined,
+  } as unknown as Bridge & { onSessionEvicted?: (sessionId: string) => void };
+  const live = new LiveSource({
+    bridge,
+    config: { ...DEFAULT_CONFIG, source: 'live' },
+    logger: new NullLogger(),
+    paths,
+  });
+  await live.start();
+  const token = (await readFile(paths.tokenFile, 'utf8')).trim();
+  const first = await connect(paths.socket);
+  const second = await connect(paths.socket);
+  const event = (value: Record<string, unknown>): string =>
+    frame({ v: 1, type: 'event', event: value });
+  try {
+    first.write(hello(token));
+    second.write(hello(token));
+    first.write(event({ kind: 'usage', sessionId: 'ses_x', at: 1, input: 1 }));
+    await sleep(60);
+    assert.ok(events.some((item) => item.kind === 'usage' && item.input === 1));
+
+    // Simulate a registry alias eviction: the bridge calls the callback the
+    // source installed in its constructor.
+    bridge.onSessionEvicted?.('ses_x');
+    second.write(event({ kind: 'usage', sessionId: 'ses_x', at: 2, input: 2 }));
+    await sleep(60);
+    assert.ok(
+      events.some((item) => item.kind === 'usage' && item.input === 2),
+      'the freed session can be owned by another peer',
+    );
+  } finally {
+    first.destroy();
+    second.destroy();
+    await live.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -77,6 +77,10 @@ export const CLOSE_TIMEOUT_MS = 2000;
 // A frame the device never acknowledged is reported and forgotten; the periodic
 // snapshot re-sends the state, so there is nothing to retransmit blindly.
 export const ACK_TIMEOUT_MS = 10000;
+// A continuously changing sessions window must not starve STATE, and STATE must
+// not starve SESSIONS when it is due every tick. Whichever bulk frame has waited
+// this long gets the next tick; one bulk frame per tick is preserved.
+export const BULK_MAX_DELAY_MS = 200;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -129,8 +133,12 @@ export class Bridge {
   private deviceCaps = new Set<string>();
   private snapshotPending = false;
   private mcpDue = false;
+  private mcpDueSince: number | null = null;
+  private pendingMcp: McpStatusData | null = null;
   private lastMcpKey: string | null = null;
+  private lastMcpMs = 0;
   private sessionsDue = false;
+  private sessionsPendingSince: number | null = null;
   private lastSessionsKey: string | null = null;
   private handshakeAcked = false;
   private handshakeRetryAt: number | null = null;
@@ -150,6 +158,8 @@ export class Bridge {
   onSessions?: (sessions: SessionsData) => void;
   onInteraction?: (gesture: string, screen: number) => void;
   onStatus?: (status: BridgeStatus) => void;
+  // Ownership sync: the source forgets a session the registry evicted or pruned.
+  onSessionEvicted?: (sessionId: string) => void;
 
   constructor(private readonly options: BridgeOptions) {
     this.transport = options.transport;
@@ -158,7 +168,12 @@ export class Bridge {
     this.autoTimers = options.autoTimers ?? true;
     this.handshakeDelayMs = Math.max(0, options.handshakeDelayMs ?? 0);
     this.linkSettleMs = Math.max(0, options.linkSettleMs ?? 0);
-    this.registry = new SessionRegistry(options.config.focusHoldMs);
+    this.registry = new SessionRegistry(options.config.focusHoldMs, {
+      onEvict: (sessionId) => this.onSessionEvicted?.(sessionId),
+      onSaturated: () => this.options.logger.warn(
+        'session registry saturated: 64 aliases in use, new session dropped',
+      ),
+    });
   }
 
   get status(): BridgeStatus {
@@ -519,6 +534,9 @@ export class Bridge {
     if (gesture === 'very_long') {
       this.registry.resetFocus(this.now());
       this.sessionsDue = true;
+      // The face, metrics and MCP detail must follow the new selection in the
+      // same state tick, not one cadence later.
+      this.snapshotPending = true;
       return;
     }
     if (gesture !== 'triple') return;
@@ -527,6 +545,7 @@ export class Bridge {
     if (!this.sessionsSupported()) return;
     this.registry.nextFocus(this.now());
     this.sessionsDue = true;
+    this.snapshotPending = true;
   }
 
   private sessionsSupported(): boolean {
@@ -608,19 +627,60 @@ export class Bridge {
     if (this.snapshotPending && this.handshakeAcked) {
       this.snapshotPending = false;
       this.emitState(true);
+      return;
+    }
+
+    // One bulk frame per tick: state + sessions + MCP in one burst would exceed
+    // the device's 1024-byte RX queue. The three candidates are scheduled
+    // fairly: STATE keeps its configured cadence, but a sessions/MCP frame that
+    // has waited BULK_MAX_DELAY_MS takes the next tick even if STATE is due.
+    const sessions = this.sessionsSupported() && this.handshakeAcked
+      ? this.prepareSessions(now)
+      : null;
+    // An explicit device request (triple/very_long/resync) or the first window
+    // ever sent is urgent: it must not wait for the fairness deadline.
+    if (sessions !== null && (this.sessionsDue || this.lastSessionsKey === null)) {
+      this.sendPreparedSessions(sessions);
+      return;
+    }
+
+    const stateDue = this.handshakeAcked &&
+      now - this.lastStateMs >= this.options.config.stateIntervalMs;
+    const stateWait = stateDue
+      ? now - (this.lastStateMs + this.options.config.stateIntervalMs)
+      : 0;
+    const sessionsWait = sessions !== null && this.sessionsPendingSince !== null
+      ? now - this.sessionsPendingSince
+      : 0;
+    const mcpWait = this.mcpDue && this.mcpDueSince !== null ? now - this.mcpDueSince : 0;
+    const sessionsOverdue = sessions !== null && sessionsWait >= BULK_MAX_DELAY_MS;
+    const mcpOverdue = this.mcpDue && mcpWait >= BULK_MAX_DELAY_MS;
+    const stateOverdue = stateDue && stateWait >= BULK_MAX_DELAY_MS;
+
+    // A frame that has waited the maximum delay always wins, oldest first. This
+    // bounds the delay of every bulk frame even when the others are due forever.
+    const overdue = [
+      ...(sessionsOverdue ? [{ kind: 'sessions' as const, wait: sessionsWait }] : []),
+      ...(mcpOverdue ? [{ kind: 'mcp' as const, wait: mcpWait }] : []),
+      ...(stateOverdue ? [{ kind: 'state' as const, wait: stateWait }] : []),
+    ].sort((left, right) => right.wait - left.wait);
+
+    if (overdue.length > 0) {
+      const next = overdue[0]!.kind;
+      if (next === 'sessions') this.sendPreparedSessions(sessions);
+      else if (next === 'mcp') this.sendMcp();
+      else this.emitState(false);
+    } else if (stateDue && this.mcpDue) {
+      // Both are due; alternate on the least recently sent frame so neither can
+      // monopolise the link.
+      if (this.lastMcpMs <= this.lastStateMs) this.sendMcp();
+      else this.emitState(false);
     } else if (this.mcpDue) {
-      // Send the MCP detail on its own tick. With eight servers the state and
-      // mcp frames together exceed the device's 1024-byte RX queue while it
-      // renders, which produced E_PARSE + resync on the live link.
       this.sendMcp();
-    } else if (this.sessionsSupported() && this.handshakeAcked && this.sendSessionsIfChanged(now)) {
-      // The sessions window owns this tick. Sharing a burst with state or MCP
-      // would exceed the device RX queue exactly like the MCP case above.
-    } else if (this.handshakeAcked && now - this.lastStateMs >= this.options.config.stateIntervalMs) {
-      // Respect the configured snapshot cadence. Sending on every tick made the
-      // bridge emit ~10 state frames per second under load, which overflowed the
-      // device RX queue during rendering (Phase 3.1 stress soak).
+    } else if (stateDue) {
       this.emitState(false);
+    } else if (sessions !== null) {
+      this.sendPreparedSessions(sessions);
     }
   }
 
@@ -731,7 +791,10 @@ export class Bridge {
     }
     const now = this.now();
     const context = this.reduceContext(now);
-    const state = this.privacy.projectState(this.registry.snapshot(context));
+    // One focus decision drives both the state and the MCP selection: the
+    // detail frame can never describe another peer than the face.
+    const snapshot = this.registry.snapshotWithMcp(context);
+    const state = this.privacy.projectState(snapshot.state);
     // An older firmware rejects unknown keys in `versions`; only a device that
     // advertised the capability receives the optional OpenCode version.
     if (!this.deviceCaps.has('state.opencodeVersion')) {
@@ -741,34 +804,75 @@ export class Bridge {
     this.lastStateMs = now;
     this.onState?.(state);
 
-    const mcp = this.privacy.projectMcp(this.registry.mcpStatus(this.options.config.source));
-    const key = JSON.stringify(mcp);
-    if (force || key !== this.lastMcpKey) {
-      this.mcpDue = true;
+    // An absent MCP snapshot is unknown, not "zero configured servers": the
+    // state omits the field and the firmware shows `--`. The detail frame is
+    // withheld until a peer's snapshot is actually known.
+    const mcp = snapshot.mcp === null ? null : this.privacy.projectMcp(snapshot.mcp);
+    if (mcp === null) {
+      this.pendingMcp = null;
+      this.mcpDue = false;
+      this.mcpDueSince = null;
+      this.lastMcpKey = null;
+    } else {
+      const key = JSON.stringify(mcp);
+      if (force || key !== this.lastMcpKey) {
+        this.pendingMcp = mcp;
+        if (!this.mcpDue) this.mcpDueSince = now;
+        this.mcpDue = true;
+      } else {
+        this.pendingMcp = null;
+        this.mcpDue = false;
+        this.mcpDueSince = null;
+      }
     }
   }
 
   private sendMcp(): void {
-    const mcp = this.privacy.projectMcp(this.registry.mcpStatus(this.options.config.source));
+    if (this.pendingMcp === null) {
+      this.mcpDue = false;
+      this.mcpDueSince = null;
+      return;
+    }
+    const mcp = this.pendingMcp;
     this.send({ v: 1, type: 'mcp_status', seq: this.seqOut.next(), data: mcp });
+    this.pendingMcp = null;
     this.mcpDue = false;
+    this.mcpDueSince = null;
+    this.lastMcpMs = this.now();
     this.lastMcpKey = JSON.stringify(mcp);
     this.onMcpStatus?.(mcp);
   }
 
-  // Sends the session window only when it differs from the last frame, and when
-  // the device asked for a refresh (triple tap, preference reset, resync). It
-  // returns true when a frame was written, so the caller can keep state and
-  // sessions out of the same burst.
-  private sendSessionsIfChanged(now: number): boolean {
+  // A peer's MCP view expires with the peer. The next state recomputes the
+  // focus owner's view and clears the device when it is unknown.
+  clearMcp(peer: number): void {
+    this.registry.clearMcp(peer);
+    this.pendingMcp = null;
+    this.mcpDue = false;
+    this.mcpDueSince = null;
+    this.lastMcpKey = null;
+    this.snapshotPending = true;
+  }
+
+  // Computes the session window and its pending age. It does not send: the tick
+  // decides between state, sessions and MCP so one bulk frame per tick is kept.
+  private prepareSessions(now: number): SessionsData | null {
     const data = this.privacy.projectSessions(this.registry.sessionWindow(this.reduceContext(now)));
     const key = JSON.stringify(data);
-    if (key === this.lastSessionsKey && !this.sessionsDue) return false;
+    if (key === this.lastSessionsKey && !this.sessionsDue) {
+      this.sessionsPendingSince = null;
+      return null;
+    }
+    if (this.sessionsPendingSince === null) this.sessionsPendingSince = now;
+    return data;
+  }
+
+  private sendPreparedSessions(data: SessionsData | null): void {
+    if (data === null) return;
     this.sessionsDue = false;
+    this.sessionsPendingSince = null;
     const sent = this.sendSessions(data);
-    if (sent === null) return false;
-    this.lastSessionsKey = JSON.stringify(sent);
-    return true;
+    if (sent !== null) this.lastSessionsKey = JSON.stringify(sent);
   }
 
   private sendSessions(data: SessionsData): SessionsData | null {

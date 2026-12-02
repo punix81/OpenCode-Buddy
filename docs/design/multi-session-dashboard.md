@@ -208,7 +208,7 @@ so a field added upstream cannot leak by accident.
 
 | Limit | Value | Enforced in |
 | --- | --- | --- |
-| Sessions tracked per bridge | 64 (hard 256) | registry |
+| Sessions tracked per bridge | 64 — effective and hard (alias pool; eviction before insertion) | registry |
 | Peers tracked | 8 | IPC server |
 | Rows per `sessions` frame | 4 | projection |
 | Line size | 2048 B including LF | codec + firmware parser |
