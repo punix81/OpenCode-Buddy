@@ -28,7 +28,7 @@ import { eventOwnership } from './isolation.js';
 import { shouldDropForBackpressure, frameTooLarge } from './wire.js';
 
 export const PLUGIN_ID = 'opencode-buddy';
-export const PLUGIN_VERSION = '0.1.0';
+export const PLUGIN_VERSION = '0.1.1';
 export const IPC_VERSION = 1;
 
 const HEARTBEAT_MS = 5000;

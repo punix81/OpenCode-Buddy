@@ -116,7 +116,7 @@ results. Only when neither file contains the entry does it warn.
 The authoritative proof remains the bridge log:
 
 ```
-opencode peer=N app=cli version=2.4.1 plugin=opencode-buddy version=0.1.0
+opencode peer=N app=cli version=2.4.1 plugin=opencode-buddy version=0.1.1
 ```
 
 That line must appear within about 20 s of the bridge starting (15 s maximum backoff plus connection

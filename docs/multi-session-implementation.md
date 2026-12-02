@@ -22,7 +22,7 @@ Wire specification: [../protocol/protocol-v1.md](../protocol/protocol-v1.md) (`s
 OpenCode server (CLI / IDE terminal / Desktop)
         │  events, hello(app, version), heartbeat
         ▼
-plugin 0.1.0 ── IPC (Unix socket or Windows pipe, 0600 token) ──▶ LiveSource
+plugin 0.1.1 ── IPC (Unix socket or Windows pipe, 0600 token) ──▶ LiveSource
                                                                   │ normalized events
                                                                   ▼
                                                         SessionRegistry (≤64 sessions)
