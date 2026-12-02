@@ -332,13 +332,40 @@ Mise à niveau :
 5. Vérifier `bridge status=ready`, `opencode peer=…`, l'absence de `ack timeout` et la réception des
    trames `state`/`sessions` ; ne pas lancer `npm run live` en parallèle (un seul propriétaire du port).
 
-Rollback :
-1. Arrêter le service.
-2. Restaurer le répertoire `app` sauvegardé (et le backup de configuration du plugin si une entrée a
-   été modifiée).
-3. Redémarrer le service et vérifier `bridge ready` + `peer` comme ci-dessus.
-4. Aucun firmware, NVS ou partition n'est touché : le rollback est uniquement logiciel. Aucune
-   migration de données n'est nécessaire.
+Rollback (renommage réversible, sans `dist/dist` ni `opencode-buddy/opencode-buddy`) :
+
+Variables utilisées ci-dessous :
+`app="$HOME/.local/share/opencode-buddy/app"`,
+`backup="$HOME/.local/share/opencode-buddy/backups/reliability-9914355"`,
+`stamp="$(date +%Y%m%dT%H%M%SZ)"`.
+
+1. Arrêter le service : `systemctl --user stop opencode-buddy`.
+2. Vérifier la sauvegarde avant de toucher l'installation :
+   `sha256sum "$backup/app/bridge/dist/bridge.js" "$backup/app/plugin/opencode-buddy/index.js"`
+   (respectivement `5a3d1829…` et `0f123a05…` pour le build 0.1.0 sauvegardé).
+3. Renommer la version en cours, puis remettre l'ancienne par **renommage** (pas de `cp -a` vers un
+   répertoire existant, qui créerait `dist/dist` et `opencode-buddy/opencode-buddy`) :
+   ```sh
+   app="$HOME/.local/share/opencode-buddy/app"
+   backup="$HOME/.local/share/opencode-buddy/backups/reliability-9914355"
+   stamp="$(date +%Y%m%dT%H%M%SZ)"
+   mv "$app/bridge/dist" "$app/bridge/dist.failed-$stamp"
+   mv "$app/bridge/dist.rollback-9914355" "$app/bridge/dist"
+   mv "$app/plugin/opencode-buddy" "$app/plugin/opencode-buddy.failed-$stamp"
+   mv "$app/plugin/opencode-buddy.rollback-9914355" "$app/plugin/opencode-buddy"
+   test ! -e "$app/bridge/dist/dist" && test ! -e "$app/plugin/opencode-buddy/opencode-buddy"
+   grep '"version"' "$app/plugin/opencode-buddy/package.json"   # doit afficher 0.1.0
+   ```
+   Si les répertoires `.rollback-9914355` ont déjà été consommés, restaurer depuis
+   `"$backup/app/bridge/dist"` et `"$backup/app/plugin/opencode-buddy"` après avoir renommé les
+   répertoires en cours en `.failed-$stamp` : la destination doit être **absente** avant le `cp -a`,
+   sinon `cp` imbrique `dist/dist`.
+4. Redémarrer le service et vérifier `bridge ready` + `peer` comme ci-dessus.
+5. Retour arrière du rollback (remettre la version 0.1.1) : arrêter le service, renommer les
+   répertoires restaurés en `.restored-$stamp`, puis remettre les `.failed-$stamp` à leur place par
+   `mv`. Aucun firmware, NVS ou partition n'est touché : le rollback est uniquement logiciel et
+   aucune migration de données n'est nécessaire. La copie complète
+   `backups/reliability-9914355/app` reste la sauvegarde indépendante.
 
 ## 10. Limites et points non vérifiés
 
