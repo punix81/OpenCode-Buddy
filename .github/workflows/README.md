@@ -4,8 +4,13 @@ Current workflows:
 
 | File | Purpose | Verified |
 | --- | --- | --- |
-| `validate-json.yml` | Parse every protocol schema/example and `config.example.json` on change. | NOT VERIFIED — added in Phase 0, never executed remotely. Remote CI is handled by the Product Owner. |
-| `qa.yml` | Bridge typecheck/tests/plugin/protocol, firmware host tests + fuzz, firmware release build + hash, preview tests. | NOT VERIFIED — prepared locally in Phase 5, never executed remotely. The `npm ci` step needs a lockfile whose resolved URLs are reachable from the runner (see `docs/dependencies.md`). |
+| `validate-json.yml` | Parse every protocol schema/example and `config.example.json` on change. | Locally syntax-checked; remote execution still handled by the Product Owner. |
+| `qa.yml` | Bridge typecheck/lint/tests/plugin/scripts/protocol, firmware host tests + fuzz, firmware release build + hash, preview build + tick check + 12 graphics tests. | Locally validated on 2026-12-02 (clean preview build); **not yet executed remotely**. The `npm ci` step needs a lockfile whose resolved URLs are reachable from the runner (see `docs/dependencies.md`). |
+
+All workflows use `actions/checkout@v7`, `actions/setup-node@v7` and `actions/setup-python@v7`
+(Node 24-compatible actions). The preview job installs PlatformIO, Pillow and the `supermini`
+library dependencies itself; it never relies on the `firmware-host` job's environment. The bridge
+job's Node version is 24, deliberately independent from the actions' runtime.
 
 Planned, added with the code they test:
 
