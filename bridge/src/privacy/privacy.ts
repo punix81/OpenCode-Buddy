@@ -152,7 +152,9 @@ export class PrivacyFilter {
     const entries: SessionListEntry[] = [];
     const remap: number[] = [];
     input.list.slice(0, SESSIONS_WINDOW).forEach((entry, index) => {
-      if (!/^S[0-9]{2}$/.test(entry.a)) return;
+      // S01..S64 is the wire contract; a row outside it is dropped rather than
+      // producing a frame the device parser would reject as a whole.
+      if (!/^S(0[1-9]|[1-5][0-9]|6[0-4])$/.test(entry.a)) return;
       const status = STATUS_SET.has(entry.s) ? entry.s : 'offline';
       const parsed: SessionListEntry = { a: entry.a, s: status };
       const model = displayText(entry.m, SESSION_MODEL_MAX);

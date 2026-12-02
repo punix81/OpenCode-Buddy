@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { PrivacyFilter } from '../src/privacy/privacy.js';
 import { encodeMessage } from '../src/protocol/codec.js';
 import { SESSIONS_WINDOW, type SessionsData } from '../src/protocol/types.js';
 import { DEFAULT_FOCUS_HOLD_MS, FocusPolicy, type FocusDecision } from '../src/state/focus.js';
@@ -189,4 +190,22 @@ test('the policy and the projection agree on the same focus', () => {
   const first = policy.decide(sessions, 1000);
   const data: SessionsData = buildSessions(sessions, first, 1, 1000);
   assert.equal(data.list[data.focus]?.a, 'S02');
+});
+
+test('the outbound projection drops an alias outside S01..S64', () => {
+  const filter = new PrivacyFilter();
+  const input: SessionsData = {
+    mode: 'auto',
+    total: 2,
+    active: 0,
+    clients: 1,
+    focus: 1,
+    list: [
+      { a: 'S65', s: 'idle' },
+      { a: 'S02', s: 'working' },
+    ],
+  };
+  const output = filter.projectSessions(input);
+  assert.deepEqual(output.list.map((row) => row.a), ['S02']);
+  assert.equal(output.focus, 0);
 });

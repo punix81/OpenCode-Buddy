@@ -341,6 +341,23 @@
       "error": "E_BOUNDS"
     },
     {
+      "name": "sessions_alias_out_of_range",
+      "message": {
+        "v": 1,
+        "type": "sessions",
+        "seq": 1,
+        "data": {
+          "mode": "auto",
+          "total": 1,
+          "active": 0,
+          "clients": 1,
+          "focus": 0,
+          "list": [{ "a": "S65", "s": "idle" }]
+        }
+      },
+      "error": "E_BOUNDS"
+    },
+    {
       "name": "sessions_alias_order",
       "line": "{\"v\":1,\"type\":\"sessions\",\"seq\":1,\"data\":{\"mode\":\"auto\",\"total\":2,\"active\":0,\"clients\":1,\"focus\":0,\"list\":[{\"a\":\"S02\",\"s\":\"idle\"},{\"a\":\"S01\",\"s\":\"idle\"}]}}",
       "error": "E_BOUNDS"

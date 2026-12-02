@@ -345,3 +345,17 @@ test('interaction IDs are optional, deduplicated and capped', () => {
   registry.apply({ kind: 'permission.sync', sessionId: 's1', at: 1008, requestIds: ids });
   assert.equal(registry.list()[0]?.pendingPermissions, 64);
 });
+
+test('aliases stay within S01..S64 after a session is closed', () => {
+  const registry = liveRegistry();
+  for (let i = 0; i < 64; ++i) {
+    registry.apply({ kind: 'session.started', sessionId: `bulk-${i}`, at: 1000 + i });
+  }
+  registry.apply({ kind: 'session.closed', sessionId: 'bulk-0', at: 2000 });
+  registry.apply({ kind: 'session.started', sessionId: 'new', at: 2001 });
+  const aliases = registry.list().map((session) => session.alias);
+  assert.equal(aliases.length, 64);
+  for (const alias of aliases) {
+    assert.match(alias, /^S(0[1-9]|[1-5][0-9]|6[0-4])$/);
+  }
+});

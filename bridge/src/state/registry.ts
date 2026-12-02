@@ -21,9 +21,9 @@ export const MAX_SESSIONS = 64;
 // Absolute ceiling, even when every session has a pending prompt. A misbehaving
 // local peer must not grow the registry without bound.
 export const HARD_MAX_SESSIONS = 256;
-// The wire alias is two digits (S01..S99); a session that cannot get one is not
-// added at all rather than sharing an alias with another row.
-export const MAX_ALIASES = 99;
+// The wire alias is S01..S64: the protocol parser rejects anything above S64.
+// A session that cannot get an alias is not added at all rather than sharing one.
+export const MAX_ALIASES = MAX_SESSIONS;
 const MAX_INTERACTION_IDS = 64;
 
 export class SessionRegistry {
