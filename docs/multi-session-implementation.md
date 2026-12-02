@@ -168,7 +168,7 @@ Validation rejects anything outside 1000..60000. Nothing else changes for existi
 
 ```sh
 ./scripts/qa.sh --coverage --firmware      # typecheck, lint, all suites, firmware build
-cd bridge && npm test                      # 200 tests, includes focus/sessions/multi-session
+cd bridge && npm test                      # 201 tests, includes focus/sessions/multi-session
 bash firmware/test/host/run.sh             # parser, gestures, localization, fuzz
 cd tools/ui-preview && python3 preview.py --sheets
 ```
