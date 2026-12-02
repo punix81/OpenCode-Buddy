@@ -37,7 +37,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first rel
 - Add the multi-session preview sheets under `docs/design/previews/multi-session/`; the six
   historical sheets stay pixel-identical apart from the required seventh pagination dot.
 - Build the experimental firmware (419 696 B, `sha256 e7149e62…`, RAM 22 828 B, flash 384 614 B) and
-  archive it **apart from RC1**, which is unchanged. The image was **not flashed**.
+  archive it **apart from RC1**, which is unchanged.
+- Flash it application-only at `0x10000` under explicit authorization and validate it on the device
+  in a VMware development campaign: handshake, ACKed `sessions` frames, short/double/triple/long and
+  the AUTO/MANUAL focus cycle. This is not the final hardware acceptance: two IPC peers, interaction
+  priority, close fallback, device languages/QUIET, soak and cold boots remain open.
 
 ### Phase 6 Checkpoint B — native Windows integration (2026-11-27)
 

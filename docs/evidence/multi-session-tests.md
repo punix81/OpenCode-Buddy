@@ -1,8 +1,10 @@
 # Multi-session — test evidence (2026-11-29)
 
-Environment: Ubuntu development host (VMware), branch `feature/multi-session-dashboard` on top of
-`024c7ad`. **No flash, no serial port opened by the tests, no GitHub operation.** Classification:
-**VERIFIED** = produced in this session; **NOT VERIFIED** = no measurement.
+Environment: Ubuntu development host (VMware), branch `feature/multi-session-dashboard`, continued
+on `feature/multi-session-validation`, on top of `024c7ad`. The automated suite in §1–§7 opened no
+serial port and flashed nothing; the separate hardware campaign in §8 did, under explicit
+authorization. No GitHub operation. Classification: **VERIFIED** = produced in this session;
+**NOT VERIFIED** = no measurement.
 
 ## 1. Quality gate
 
@@ -98,18 +100,21 @@ panel measurement.
 
 - The `sessions` wire object has no field for a session id, path, prompt, tool argument, peer id or
   client name; the schema rejects unknown fields.
-- The bridge's privacy filter rebuilds each row field by field, rejects an alias outside `S[0-9]{2}`
+- The bridge's privacy filter rebuilds each row field by field, rejects an alias outside `S01`..`S64`
   and truncates the model to 20 Latin-1 bytes.
 - The plugin test suite (30 cases) still proves prompts/tool arguments never leave the plugin.
 
-## 7. Not verified
+## 7. Not verified by the automated suite (§1–§7)
 
-- **No hardware run**: screen, touch timing, face animation with the indicator, and the real 1024-byte
-  RX queue behaviour were not exercised on the device. The firmware was not flashed.
-- The VMware USB path is not the reference environment for acceptance (Phase 5 decision); no USB
-  campaign was run.
+- **No hardware run in §1–§7**: the automated suite did not open the serial port or flash. §8 records
+  the separate VMware campaign that exercised the screen, frames and gestures on the device; the
+  items still open are listed in §8.5.
+- The VMware USB path is not the reference environment for acceptance (Phase 5 decision); no
+  acceptance USB campaign was run.
 - Windows named pipes were not native-tested; this feature adds no transport code.
-- The 240 ms triple window is a host-model choice and must be judged on the device.
+- The 240 ms triple window was judged on the device in §8.3: a deliberate fast triple is recognised,
+  while a natural tapping speed produced `double` + `short`; the window is unchanged and remains a
+  candidate adjustment.
 
 ## 8. Hardware functional validation — VMware development campaign (2026-11-29)
 

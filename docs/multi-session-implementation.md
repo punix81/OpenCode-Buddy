@@ -1,6 +1,7 @@
 # Multi-session implementation
 
-Status: **IMPLEMENTED — software gates green, firmware experimental, not flashed** (2026-11-29, Ubuntu
+Status: **IMPLEMENTED — software gates green; firmware experimental, flashed application-only and
+functionally validated under VMware on 2026-11-29; final hardware acceptance pending** (Ubuntu
 development host). Design contract: [design/multi-session-dashboard.md](design/multi-session-dashboard.md).
 Wire specification: [../protocol/protocol-v1.md](../protocol/protocol-v1.md) (`sessions`, `triple`).
 
@@ -40,7 +41,7 @@ plugin 0.1.0 ── IPC (Unix socket or Windows pipe, 0600 token) ──▶ Live
 
 - `SessionState` gained `alias`, `aliasIndex`, `client`, `peer`, `disconnected`, `detachedAt`. The session
   id remains bridge-only.
-- Aliases are `S01`..`S99`, assigned on first sight from a monotonic counter with a free-slot scan. They
+- Aliases are `S01`..`S64`, assigned on first sight from a monotonic counter with a free-slot scan. They
   are unique and stable for the lifetime of the session; a session that cannot get one is dropped
   (bounded, never duplicated).
 - A live session is owned by exactly one IPC peer (existing Phase 3.1 rule). A second peer reporting the
@@ -110,7 +111,7 @@ The clock is injected (`now`), so every rule is tested with exact timestamps.
 | Limit | Value |
 | --- | --- |
 | Sessions tracked | 64 (hard 256 with pending prompts) |
-| Aliases | `S01`..`S99` |
+| Aliases | `S01`..`S64` |
 | Rows per frame | 4 (3 drawn) |
 | Line | 2048 B including LF, checked before send; the window shrinks defensively |
 | `focusHoldMs` | 1000..60000 |
@@ -145,20 +146,23 @@ Validation rejects anything outside 1000..60000. Nothing else changes for existi
 
 ```sh
 ./scripts/qa.sh --coverage --firmware      # typecheck, lint, all suites, firmware build
-cd bridge && npm test                      # 171 tests, includes focus/sessions/multi-session
+cd bridge && npm test                      # 173 tests, includes focus/sessions/multi-session
 bash firmware/test/host/run.sh             # parser, gestures, localization, fuzz
 cd tools/ui-preview && python3 preview.py --sheets
 ```
 
 Evidence and raw results: [evidence/multi-session-tests.md](evidence/multi-session-tests.md).
 
-## 11. Known limitations (NOT VERIFIED)
+## 11. Known limitations
 
-- No hardware validation of the seventh screen or the triple gesture in this session: the firmware was
-  built, measured and archived, never flashed. Touch timing on the real TTP223 (debounce, triple
-  window) is a host-model result only.
-- The 240 ms triple hold is a compromise; a user who taps a double slowly (>240 ms) gets a double, a
-  user who taps quickly gets a triple. It must be judged on the device.
+- The VMware campaign recorded in §8 of the evidence validated the seventh screen, the frame ACKs, the
+  short/double/triple/long gestures and the AUTO/MANUAL focus cycle on the device. Still **NOT
+  VERIFIED**: two IPC peers (`clients=2`), permission/question priority over a manual pin, fallback
+  after a session closes, EN/FR/DE and QUIET on the device, auto-return, `very_long`, soak, endurance
+  and cold boots. Final hardware acceptance stays on a native physical host (Phase 6 rules).
+- The 240 ms triple hold was judged on the device: a deliberate fast triple is recognised, while a
+  natural tapping speed produced `double` + `short`. The window was not changed; it is a candidate
+  adjustment before final acceptance.
 - The client type is `cli` for both a terminal and an IDE-integrated terminal; no reliable
   differentiation exists in the OpenCode v2 public API and none is invented.
 - A detached session keeps its last counters; if it is pruned after 5 min its tokens leave the
