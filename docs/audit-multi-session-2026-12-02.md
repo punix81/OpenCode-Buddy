@@ -111,6 +111,15 @@ le pair disparaît ; `emitState()` calcule l'état et le MCP avec **la même dé
 session était perdue. Le `prune()` d'éviction `MAX_SESSIONS`/`HARD_MAX_SESSIONS` ne pouvait plus être
 atteint, et `HARD_MAX_SESSIONS=256` était trompeur.
 
+**Précision baseline** : le commit audité `535bc82` contient déjà `9b95c74`, qui borne les alias à
+`S01..S64`. Le défaut « alias S65 » est **antérieur** à cette baseline et n'y est plus présent. Le
+défaut F04 est la **saturation** : quand les 64 alias sont occupés, `ensure()` ignore la nouvelle
+session, même si une session détachée, terminale ou inactive pourrait être libérée. Le script de
+baseline corrigé (64 sessions dont une détachée, puis une nouvelle) renvoie
+`{"count":64,"hasNew":false,"detachedStillPresent":true}` : aucune éviction, la nouvelle session est
+perdue. Le script S65 cité dans l'analyse initiale appartenait à l'état pré-`9b95c74` et ne doit pas
+être attribué à `535bc82`.
+
 **Correction** :
 - limite effective et dure : **64** (pool d'alias `S01..S64`) ; `HARD_MAX_SESSIONS` est supprimé ;
 - avant insertion, un candidat est libéré dans l'ordre : détaché, terminal, inactive la plus ancienne ;
@@ -217,16 +226,17 @@ snapshot : les permissions apparues pendant la panne restaient inconnues.
 | F01 | test non-propriétaire échoue (fermeture acceptée) | passe (fermeture ignorée, propriétaire préservé) |
 | F02 | statut WORKING avec tokens de la session manuelle | statut et métriques de la même session |
 | F03 | script : focus pair 1, MCP `online=2` (dernier événement pair 2) | MCP du pair 1 ; inconnu = `--`, jamais `0/0` |
-| F04 | script : alias `S65` après 64 sessions + fermeture + nouvelle ; 65e ignorée en pratique | éviction détaché/terminal/inactive, 64 max, saturation comptée |
+| F04 | script : 64 sessions dont une détachée, puis nouvelle → `hasNew:false`, détachée conservée, aucune éviction (le plafond `S01..S64` était déjà garanti par `9b95c74`) | éviction détaché/terminal/inactive, 64 max, saturation comptée |
 | F05 | code : session terminale jamais détachée par `closePeerSessions` | détachement à l'expiration du TTL de notification |
 | F06 | test : 0 trame STATE en 3 s sous changement continu de SESSIONS | STATE servi, SESSIONS/MCP bornés à 200 ms d'attente |
 | F07 | test : question ailleurs remplace la permission du pin | permission du pin conservée, override seulement si strictement supérieur |
 | F08 | test : 8 `permission.sync` max, pas de resnapshot après dégradation | 20 sessions réconciliées, resnapshot après dégradation |
 
 Les tests F01, F02, F06, F07 et F08 ont été exécutés sur un worktree temporaire au commit `535bc82`
-(worktree supprimé ensuite). F03 et F04 ont été confirmés par script sur la baseline. F05 est
-confirmé par lecture du chemin `closePeerSessions` de la baseline, puis couvert par le test à TTL
-injecté sur la branche corrigée.
+(worktree supprimé ensuite). F03 et F04 ont été confirmés par script sur la baseline ; pour F04, le
+script baseline montre la nouvelle session ignorée et la session détachée conservée, sans alias
+`S65` (le plafond était déjà corrigé par `9b95c74`). F05 est confirmé par lecture du chemin
+`closePeerSessions` de la baseline, puis couvert par le test à TTL injecté sur la branche corrigée.
 
 ## 5. Quality gates
 
@@ -249,6 +259,12 @@ Commande : `./scripts/qa.sh --coverage --firmware` → **QA PASS (coverage=1 fir
 
 Le simulateur est exercé par les suites multi-session et les tests bridge ; le fuzzing existant
 (`fuzz.test.ts`, 10 000 cas) reste vert. Aucune nouvelle dépendance.
+
+**Les 2 tests ignorés** sont les deux cas de `bridge/test/ipc-platform.test.ts` (named pipe Windows
+natif), marqués `skip: process.platform !== 'win32'` : ils exigent un hôte Windows et ne peuvent pas
+s'exécuter sous Linux. Le transport IPC n'a pas été modifié par cette remédiation ; ils restent donc
+la seule preuve de plateforme non exécutée ici. Le troisième `skip` (`ipc.test.ts`, garde de socket
+Unix) s'exécute sur Linux et ne fait pas partie des deux exclus.
 
 ## 6. Fichiers modifiés
 
