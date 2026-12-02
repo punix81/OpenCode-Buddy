@@ -81,6 +81,10 @@ startup error and should be resolved by choosing a suitable runtime directory.
 - **Virtual machine (verified):** after a USB disconnect, VMware may keep the device on the host. Use
   VM → Removable Devices → *Espressif USB JTAG/serial debug unit* → **Connect (Disconnect from Host)**.
   Re-plugging alone may produce no kernel event inside the guest.
+- **Virtual machine reboot (verified 2026-12-02):** a guest reboot also returns the device to the host.
+  After the boot, `lsusb` shows no `303a` device and the bridge logs `no Espressif USB device found`
+  every 30 s; the panel stays OFFLINE. Re-attach the device with the same menu entry; the supervisor
+  reopens it on the next retry (≤ 30 s) and the plugin reconnects without an OpenCode restart.
 - The port number can change (`ttyACM0` → `ttyACM1`) after a re-enumeration. Identify it by udev
   vendor/model and serial, never by assuming `ttyACM0`.
 
