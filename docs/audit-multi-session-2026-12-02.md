@@ -1,8 +1,8 @@
 # Audit indépendant multi-session — remédiation du 2026-12-02
 
-Statut : **CORRIGÉ LOCALEMENT — NON DÉPLOYÉ**. Branche locale `fix/multi-session-reliability`,
-commit de code `953923c`. Aucun push, aucune opération GitHub, aucun flash, aucune modification du
-bridge LIVE ni de l'installation quotidienne.
+Statut : **CORRIGÉ ET DÉPLOYÉ LOCALEMENT le 2026-12-02**. `main` = `9914355`, bridge 0.2.0, plugin
+0.1.1. Aucun push, aucune opération GitHub, aucun flash, aucun rebuild firmware. Détail du
+déploiement et du rollback en §11.
 
 ## 1. Baseline et périmètre
 
@@ -297,9 +297,12 @@ Documentation :
 | Commit | Contenu |
 | --- | --- |
 | `953923c` | `fix: remediate the multi-session reliability audit` — F01 à F08, tests et documentation associée |
-| commit suivant | `docs: record the multi-session reliability audit` — ce rapport (et l'ajustement du compteur de tests) |
+| `db1e752` | `docs: record the multi-session reliability audit` — ce rapport |
+| `ffb015a` | `docs: clarify the F04 baseline and the Windows-only skips` |
+| `9914355` | `chore(plugin): bump the Buddy plugin to 0.1.1` — marqueur de déploiement |
 
-Aucun merge dans `main`, aucun push. La branche `fix/multi-session-reliability` reste locale.
+Fusion **fast-forward** de `fix/multi-session-reliability` dans `main` le 2026-12-02 : `main` =
+`9914355`. Aucun push ; `origin/main` reste à `535bc82`.
 
 ## 8. Impacts Windows / Linux
 
@@ -309,13 +312,14 @@ Aucun merge dans `main`, aucun push. La branche `fix/multi-session-reliability` 
 - Les tests `ipc-platform` et `opencode-config` restent verts sous Linux ; aucun test natif Windows
   n'a été exécuté dans cette intervention (pas d'hôte Windows disponible ici). La compatibilité
   Windows est donc **préservée par construction et par les tests existants**, pas re-mesurée nativement.
-- Aucun accès série n'a été ouvert : tous les tests utilisent des transports mémoire ou des sockets
-  temporaires, jamais `/dev/ttyACM0`.
+- Aucun **test** n'a ouvert le port série : ils utilisent des transports mémoire ou des sockets
+  temporaires, jamais `/dev/ttyACM0`. Le seul accès au device est celui du bridge LIVE normal,
+  redémarré une fois pendant le déploiement ; aucune campagne USB.
 
-## 9. Procédure de mise à niveau et de rollback (non exécutée)
+## 9. Procédure de mise à niveau et de rollback (exécutée le 2026-12-02)
 
-**État actuel** : le bridge LIVE et l'application installée n'ont pas été modifiés. La procédure
-ci-dessous est fournie pour une exécution ultérieure, après accord explicite.
+La procédure ci-dessous a été appliquée avec l'accord explicite du Product Owner ; le résultat et
+les chemins de sauvegarde sont en §11. Elle reste la référence pour un rollback.
 
 Mise à niveau :
 1. Sauvegarder l'installation : `cp -a ~/.local/share/opencode-buddy/app ~/.local/share/opencode-buddy/app.bak-$(date +%Y%m%d-%H%M%S)`.
@@ -323,7 +327,7 @@ Mise à niveau :
 3. Préparer un préfixe de staging et y copier `bridge/dist` + `plugin/opencode-buddy` ; lancer
    `npm run diagnose:opencode` depuis le staging pour vérifier le socket et la configuration, sans
    ouvrir le port série.
-4. Avec accord : arrêter `opencode-buddy.service`, remplacer le contenu de `app/bridge/dist` et
+4. Accord obtenu : arrêter `opencode-buddy.service`, remplacer le contenu de `app/bridge/dist` et
    `app/plugin/opencode-buddy` depuis le staging, redémarrer le service.
 5. Vérifier `bridge status=ready`, `opencode peer=…`, l'absence de `ack timeout` et la réception des
    trames `state`/`sessions` ; ne pas lancer `npm run live` en parallèle (un seul propriétaire du port).
@@ -347,12 +351,35 @@ Rollback :
   ont été exécutés.
 - **Matériel** : aucun test USB, aucun flash, aucun soak/endurance, aucune campagne VMware ; le
   firmware installé et les binaires RC1/multi-session sont intacts.
-- **Déploiement** : volontairement non effectué ; le bridge LIVE actuel continue de servir le device.
+- **Déploiement** : effectué localement le 2026-12-02 (§11) ; sauvegarde et rollback disponibles.
+- **Triple appui** : non exercé physiquement pendant la fenêtre de validation (utilisateur pas devant
+  le device) ; la logique AUTO/MANUAL/triple est couverte par les tests.
 
-## 11. Conclusion
+## 11. Déploiement local effectué (2026-12-02)
+
+| Élément | Valeur |
+| --- | --- |
+| Commit de code déployé | `9914355` (`main`, fast-forward depuis `535bc82`) |
+| Bridge | 0.2.0, `dist` reconstruit depuis `9914355` |
+| Plugin | 0.1.1 (version déployée, hello confirmé) |
+| Service | `opencode-buddy.service` actif, une seule instance (superviseur + launcher + `live.js`) |
+| Installation | `~/.local/share/opencode-buddy/app` (celle utilisée par le service) |
+| Backup complet | `~/.local/share/opencode-buddy/backups/reliability-9914355/app` |
+| Configurations sauvegardées | `.../reliability-9914355/opencode.json`, `mcp.json`, `opencode-buddy.service.txt` |
+| Rollback rapide | `app/bridge/dist.rollback-9914355` et `app/plugin/opencode-buddy.rollback-9914355` |
+| Firmware | `e7149e62…` inchangé ; aucun flash, aucun rebuild |
+| Validation LIVE | `bridge ready`, `opencode peer=1 … plugin=0.1.1`, `state`/`sessions`/`mcp` reçus, données réelles (tokens, sessions, focus, `mcp online=9 total=13`), aucune erreur après le handshake |
+| Triple appui | non exercé physiquement (utilisateur pas devant le device) ; logique couverte par les tests |
+
+Le serveur OpenCode existant (PID 5401, démarré à 08:45) n'a pas été redémarré : il a rechargé le
+plugin déployé et son hello rapporte `version=0.1.1`. Les sessions existantes sont préservées. Le
+seul avertissement observé est le `message before handshake type=heartbeat` transitoire au démarrage,
+sans `E_PARSE`, `resync`, `handshake retry` ni `ack timeout` après le handshake.
+
+## 12. Conclusion
 
 Les huit constats sont traités : sept défauts confirmés et corrigés, F08 corrigé pour les permissions
 et la reprise après dégradation, avec la limitation « questions » documentée. Les gates logiciels
-existants passent, l'image firmware est inchangée, aucun dashboard/geste/écran/état/langue/renderer
-n'a été modifié, et l'installation quotidienne n'a pas été touchée. La branche est prête pour une
-revue locale et un déploiement ultérieur approuvé.
+passent, l'image firmware est inchangée, aucun dashboard/geste/écran/état/langue/renderer n'a été
+modifié. Le bridge 0.2.0 et le plugin 0.1.1 sont déployés localement sur l'installation quotidienne,
+avec sauvegarde et rollback vérifiés.
