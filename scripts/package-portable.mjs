@@ -113,6 +113,9 @@ if (process.platform === 'win32') {
 } else {
   run('npm', npmArgs, join(app, 'bridge'));
 }
+// The runtime never invokes node_modules/.bin. Removing it avoids Unix symlinks
+// in the Windows zip and keeps only the modules the bridge actually imports.
+rmSync(join(app, 'bridge', 'node_modules', '.bin'), { recursive: true, force: true });
 
 console.log('== portable installer and platform wrappers ==');
 cpSync(join(repo, 'scripts', 'install-buddy.mjs'), join(stage, 'install.mjs'));
@@ -231,6 +234,9 @@ if (archive) {
     const target = platform === 'win32'
       ? join(outRoot, `${name}.zip`)
       : join(outRoot, `${name}.tar.gz`);
+    // zip updates an existing archive; remove it first so removed files cannot
+    // survive from a previous build.
+    rmSync(target, { force: true });
     if (platform === 'win32') {
       run('zip', ['-qr', target, name], outRoot);
     } else {

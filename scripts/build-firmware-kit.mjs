@@ -143,8 +143,12 @@ console.log(`application_sha256=${manifest.image.sha256}`);
 
 if (archive) {
   const tar = join(outRoot, `${kitName}.tar.gz`);
-  execFileSync('tar', ['-czf', tar, '-C', outRoot, kitName], { stdio: 'inherit' });
   const zip = join(outRoot, `${kitName}.zip`);
+  // zip updates an existing archive; remove both first so a removed part can
+  // never survive from a previous kit build.
+  rmSync(tar, { force: true });
+  rmSync(zip, { force: true });
+  execFileSync('tar', ['-czf', tar, '-C', outRoot, kitName], { stdio: 'inherit' });
   execFileSync('zip', ['-qr', zip, kitName], { cwd: outRoot, stdio: 'inherit' });
   for (const file of [tar, zip]) {
     const digest = checksumFile(file);

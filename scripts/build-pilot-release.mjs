@@ -98,6 +98,7 @@ for (const entry of readdirSync(join(repo, 'docs', 'pilot'), { withFileTypes: tr
 cpSync(join(repo, 'LICENSE'), join(docsStage, 'LICENSE'));
 cpSync(join(repo, 'provisioning', 'pilot-manifest.json'), join(docsStage, 'pilot-manifest.json'));
 const docsTar = join(out, `${docsName}.tar.gz`);
+rmSync(docsTar, { force: true });
 run('tar', ['-czf', docsTar, '-C', out, docsName]);
 writeFileSync(`${docsTar}.sha256`, `${sha256(docsTar)}  ${docsName}.tar.gz\n`);
 
