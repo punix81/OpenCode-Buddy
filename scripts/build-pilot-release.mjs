@@ -37,6 +37,7 @@ const valueOf = (flag) => {
 };
 const out = resolve(valueOf('--out') ?? join(repo, 'release'));
 const skipTests = args.includes('--skip-tests');
+const hostOnly = args.includes('--host-only');
 const acknowledgeKitFirmwarePaths = args.includes('--acknowledge-kit-firmware-paths');
 const version = JSON.parse(readFileSync(join(repo, 'bridge', 'package.json'), 'utf8')).version;
 if (version !== '0.3.0') {
@@ -71,7 +72,20 @@ console.log('== 2/7 build Windows portable archive (explicit cross-build) ==');
 run(process.execPath, [join(repo, 'scripts', 'package-portable.mjs'), '--out', out, '--platform', 'win32', '--cross']);
 
 console.log('== 3/7 build blank-board provisioning kit ==');
-run(process.execPath, [join(repo, 'scripts', 'build-firmware-kit.mjs'), '--out', out]);
+if (hostOnly) {
+  for (const file of [
+    `opencode-buddy-provisioning-kit-${version}.tar.gz`,
+    `opencode-buddy-provisioning-kit-${version}.zip`,
+  ]) {
+    if (!existsSync(join(out, file))) {
+      console.error(`--host-only requires the existing kit archive ${file}`);
+      process.exit(2);
+    }
+  }
+  console.log('SKIP kit rebuild (host-only); existing kit archives are preserved');
+} else {
+  run(process.execPath, [join(repo, 'scripts', 'build-firmware-kit.mjs'), '--out', out]);
+}
 
 console.log('== 4/7 build documentation bundle ==');
 const docsName = `pilot-docs-${version}`;

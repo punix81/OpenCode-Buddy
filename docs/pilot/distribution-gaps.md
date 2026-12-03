@@ -68,9 +68,12 @@ build, including the build operator's home directory (for example
 strings compiled into the image. There is no token, key, prompt or OpenCode data in them, but the
 account name is personal data under this project's rules.
 
-- The Linux and Windows host packages are clean; the audit passes them.
-- The provisioning kit is affected. A binary patch would change the validated image without
-  validation, so it is forbidden.
+- The Linux and Windows host packages are clean; the audit passes them. They contain no firmware
+  binary, no firmware manifest and no provisioning script. The kit is a separate internal artifact
+  and is not part of the colleague packages.
+- The provisioning kit is affected. See [the firmware privacy note](firmware-privacy.md) for the
+  exact strings and the residual risk on the devices. A binary patch would change the validated
+  image without validation, so it is forbidden.
 - Options for the Product Owner:
   1. Accept the closed-pilot risk: the kit stays with the Product Owner, and the three boards are
      handed to colleagues. The strings remain in the device flash.

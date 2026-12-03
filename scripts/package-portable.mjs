@@ -67,16 +67,19 @@ cpSync(join(repo, 'plugin', 'opencode-buddy'), join(app, 'plugin', 'opencode-bud
   recursive: true,
   filter: (source) => !source.endsWith('.test.mjs') && basename(source) !== 'eslint.config.mjs',
 });
-cpSync(join(repo, 'scripts', 'lib'), join(app, 'scripts', 'lib'), { recursive: true });
-for (const file of ['install-buddy-plugin.mjs', 'autostart.mjs', 'firmware-verify.mjs']) {
+// Only the scripts needed by a host installation: plugin configuration,
+// startup generation and the supervisor. The provisioning kit and the firmware
+// manifests are deliberately absent from the colleague packages.
+mkdirSync(join(app, 'scripts', 'lib'), { recursive: true });
+for (const file of ['opencode-plugin-config.mjs', 'startup.mjs']) {
+  cpSync(join(repo, 'scripts', 'lib', file), join(app, 'scripts', 'lib', file));
+}
+for (const file of ['install-buddy-plugin.mjs', 'autostart.mjs']) {
   cpSync(join(repo, 'scripts', file), join(app, 'scripts', file));
 }
 mkdirSync(join(app, 'bin', 'lib'), { recursive: true });
 cpSync(join(repo, 'scripts', 'run-bridge.mjs'), join(app, 'bin', 'opencode-buddy-run.mjs'));
 cpSync(join(repo, 'scripts', 'lib', 'supervisor.mjs'), join(app, 'bin', 'lib', 'supervisor.mjs'));
-mkdirSync(join(app, 'firmware'), { recursive: true });
-cpSync(join(repo, 'firmware', 'rc1-manifest.json'), join(app, 'firmware', 'rc1-manifest.json'));
-cpSync(join(repo, 'provisioning', 'pilot-manifest.json'), join(app, 'firmware', 'pilot-manifest.json'));
 
 const launcher = `#!/usr/bin/env node
 // Portable launcher: no TypeScript, no npm, no global install.
@@ -135,9 +138,7 @@ for (const file of [
   'quickstart-de.md',
   'gesture-card.md',
   'gesture-card.html',
-  'release-notes-0.3.0.md',
-  'manufacturing-checklist.md',
-  'distribution-gaps.md',
+  'release-notes-host.md',
 ]) {
   cpSync(join(repo, 'docs', 'pilot', file), join(stage, 'docs', file));
 }
@@ -162,7 +163,7 @@ writeFileSync(
     firmware: {
       included: false,
       provisionedApplicationSha256: 'e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac',
-      note: 'Firmware is installed from the separate provisioning kit; the host package never flashes.',
+      note: 'The Buddy is already provisioned; this host package never flashes firmware.',
     },
     pipeHost: platform === 'win32'
       ? {

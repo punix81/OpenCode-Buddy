@@ -11,6 +11,18 @@ import { join } from 'node:path';
 
 export const KIT_SCHEMA = 2;
 export const BOARD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/;
+// The development unit must never be written by the pilot kit. Its normalized
+// MAC is identified by SHA-256; the plain MAC is deliberately not stored here.
+// A new board has a different MAC and does not match this set.
+export const PROTECTED_MAC_HASHES = new Set([
+  '5e8f4d4cd5522e9ffe93195e0c334028fd5c2d3d201fd222b94e0cb0187c412a',
+]);
+
+export function isProtectedMac(mac, hashes = PROTECTED_MAC_HASHES) {
+  if (typeof mac !== 'string') return false;
+  const normalized = mac.trim().toLowerCase();
+  return hashes.has(sha256(Buffer.from(normalized)));
+}
 export const REQUIRED_OFFSETS = Object.freeze({
   bootloader: '0x0',
   'partition-table': '0x8000',

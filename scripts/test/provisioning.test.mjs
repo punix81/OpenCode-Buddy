@@ -9,8 +9,10 @@ import {
   buildFlashPlan,
   confirmationErrors,
   isBlank,
+  isProtectedMac,
   parseFlashId,
   recordFileName,
+  sha256,
   validateManifest,
   verifyKit,
 } from '../lib/provisioning.mjs';
@@ -133,4 +135,13 @@ test('recordFileName rejects traversal and invalid ids', () => {
   assert.equal(recordFileName('BUDDY-PILOT-01'), 'BUDDY-PILOT-01.json');
   assert.throws(() => recordFileName('../escape'));
   assert.throws(() => recordFileName('a'));
+});
+
+test('protected MAC matching normalizes case and never stores the plain MAC', () => {
+  const synthetic = 'aa:bb:cc:dd:ee:ff';
+  const hashes = new Set([sha256(Buffer.from(synthetic))]);
+  assert.equal(isProtectedMac('AA:BB:CC:DD:EE:FF', hashes), true);
+  assert.equal(isProtectedMac('11:22:33:44:55:66', hashes), false);
+  assert.equal(isProtectedMac(null, hashes), false);
+  assert.equal(isProtectedMac('aa:bb:cc:dd:ee:00', hashes), false);
 });

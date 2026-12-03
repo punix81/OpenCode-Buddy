@@ -83,7 +83,8 @@ settings and backups are preserved. The firmware is never erased.
 4. Verify plugin install into a real JSON/JSONC OpenCode configuration, with a backup.
 5. Verify startup after login, single instance and clean shutdown.
 6. Record unsigned-archive/SmartScreen warnings; never bypass Defender or SmartScreen.
-7. Complete the per-board checklist in `docs/manufacturing-checklist.md`.
+7. Record the results in the internal per-board manufacturing checklist (not included in this
+   colleague package).
 
 ## Build from source (native Windows, source checkout only)
 
@@ -100,6 +101,6 @@ pilot archive is the explicit cross-built exception.
 
 ## Firmware
 
-No firmware is included or flashed. The host package references
-`app\firmware\pilot-manifest.json`; the actual bins are in the separate provisioning kit. A blank
-board requires the approved kit procedure, not an application-only update.
+No firmware is included or flashed. The Buddy is already provisioned. A blank board requires the
+separate internal kit procedure, not an application-only update; that kit is not part of this host
+package.

@@ -46,6 +46,8 @@ Wiring reference: `hardware/wiring.md`. Do not change pins, panel parameters or 
 
 - [ ] The Product Owner has recorded the kit privacy decision (accept the closed-pilot risk or
       authorize a path-clean rebuild and validation; see `distribution-gaps.md` §8).
+- [ ] The connected board is not the protected development unit; the script would print
+      `PROTECTED_DEVELOPMENT_UNIT` and refuse any write.
 - [ ] `node provision-esp32.mjs --kit . --verify-kit` reports `Kit is complete`.
 - [ ] The provisioning dry-run prints the same application SHA-256 as this sheet.
 - [ ] The authorized write recorded `status: verified` and read-back SHA-256 for all four parts.

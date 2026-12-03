@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import {
   confirmationErrors,
   isBlank,
+  isProtectedMac,
   manifestDigest,
   parseFlashId,
   recordFileName,
@@ -240,7 +241,11 @@ function identify() {
   if (parsed.chip.toUpperCase() !== 'ESP32-C3') fail(`wrong chip ${parsed.chip}; this kit requires ESP32-C3`);
   if (parsed.flashSize !== manifest.target.flashSize) fail(`wrong flash size ${parsed.flashSize ?? 'unknown'}; this kit requires ${manifest.target.flashSize}`);
   if (parsed.mac === null) fail('could not read the MAC address; register the board only with a verified MAC');
-  console.log(`board chip=${parsed.chip} flash=${parsed.flashSize} mac=${parsed.mac}`);
+  parsed.protected = isProtectedMac(parsed.mac);
+  console.log(`board chip=${parsed.chip} flash=${parsed.flashSize} mac=${parsed.mac}${parsed.protected ? ' PROTECTED_DEVELOPMENT_UNIT' : ''}`);
+  if (parsed.protected) {
+    console.log('This is the protected development unit. Read-only identification is allowed; no write is permitted.');
+  }
   return parsed;
 }
 
@@ -293,6 +298,9 @@ if (register) {
   if (!validateBoardId(boardId)) fail('--board-id is missing or invalid (2-32 chars: letters, digits, . _ -)');
   if (port === undefined) fail('--port is required to identify the board');
   const identity = identify();
+  if (identity.protected && applyRegister) {
+    fail('the connected board is the protected development unit. Registration and any write are refused; use a new board.');
+  }
   const existing = loadRecord();
   if (existing !== null && normalizeMac(existing.mac) !== normalizeMac(identity.mac)) {
     fail(`board id ${boardId} is already registered to a different MAC. Use a new board id; never relabel a board.`);
@@ -366,6 +374,9 @@ if (confirmations.length > 0) {
 }
 
 const identity = identify();
+if (identity.protected) {
+  fail('the connected board is the protected development unit. This kit never writes that board; use a new board.');
+}
 if (normalizeMac(identity.mac) !== normalizeMac(record.mac)) {
   fail(`live MAC ${identity.mac} does not match the registered board ${record.mac}`);
 }

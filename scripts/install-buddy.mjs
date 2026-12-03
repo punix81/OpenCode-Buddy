@@ -237,39 +237,86 @@ function writeLaunchers() {
   return join(bin, launcherNames[0]);
 }
 
+// Test-only fault injection. When both variables are absent the installer
+// behaves exactly as in production. They are set only by
+// scripts/test/install-robustness.test.mjs.
+function failpoint(name) {
+  if (process.env.BUDDY_INSTALL_TEST === '1' && process.env.BUDDY_INSTALL_TEST_FAULT === name) {
+    throw new Error(`injected installer fault: ${name}`);
+  }
+}
+
 // Copies the current app to prefix/previous/app and installs the packaged app.
 // The copy (not a move) keeps a working app in place until the final swap, so a
 // failed copy or a failed rename cannot leave the installation without an app.
+// The old previous copy is moved aside, not deleted, until the new one is in
+// place; a failure restores it instead of losing the rollback target.
 function replaceApp() {
   mkdirSync(prefix, { recursive: true });
   const work = mkdtempSync(join(prefix, '.install-'));
   const next = join(work, 'next');
   const stagedPrevious = join(work, 'previous');
+  const previousOld = join(work, 'previous-old');
   const old = join(work, 'old');
   let hadApp = false;
+  let movedPrevious = false;
   let swapped = false;
   try {
     cpSync(appDir, next, { recursive: true });
+    failpoint('copy-new-app');
     if (existsSync(app)) {
       hadApp = true;
       cpSync(app, stagedPrevious, { recursive: true });
-      rmSync(previousDir, { recursive: true, force: true });
+      failpoint('copy-previous-app');
+      if (existsSync(previousDir)) {
+        renameSync(previousDir, previousOld);
+        movedPrevious = true;
+      }
       mkdirSync(previousDir, { recursive: true });
+      failpoint('prepare-rollback');
       renameSync(stagedPrevious, previousApp);
+      failpoint('rename-old-app');
       renameSync(app, old);
       try {
+        failpoint('rename-new-app');
         renameSync(next, app);
         swapped = true;
       } catch (error) {
-        if (!existsSync(app) && existsSync(old)) renameSync(old, app);
+        if (!existsSync(app) && existsSync(old)) {
+          try {
+            renameSync(old, app);
+          } catch (restoreError) {
+            error.message += `; the original app remains at ${old}: ${restoreError.message}`;
+          }
+        }
         throw error;
       }
     } else {
+      failpoint('rename-new-app');
       renameSync(next, app);
       swapped = true;
     }
+  } catch (error) {
+    // Never lose an existing rollback target when the new one is incomplete.
+    if (movedPrevious) {
+      try {
+        if (existsSync(previousDir)) rmSync(previousDir, { recursive: true, force: true });
+        if (existsSync(previousOld)) renameSync(previousOld, previousDir);
+      } catch (restoreError) {
+        error.message += `; the previous rollback target remains at ${previousOld}: ${restoreError.message}`;
+      }
+    }
+    throw error;
   } finally {
-    if (swapped) rmSync(work, { recursive: true, force: true });
+    if (swapped) {
+      try {
+        rmSync(work, { recursive: true, force: true });
+      } catch (error) {
+        // The installation succeeded; a leftover staging directory is not a
+        // reason to fail it. It is named and safe to remove manually.
+        console.warn(`installation succeeded but the staging directory could not be removed: ${error.message}`);
+      }
+    }
   }
   return hadApp
     ? {

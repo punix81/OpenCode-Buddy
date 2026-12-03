@@ -332,40 +332,86 @@ Mise à niveau :
 5. Vérifier `bridge status=ready`, `opencode peer=…`, l'absence de `ack timeout` et la réception des
    trames `state`/`sessions` ; ne pas lancer `npm run live` en parallèle (un seul propriétaire du port).
 
-Rollback (renommage réversible, sans `dist/dist` ni `opencode-buddy/opencode-buddy`) :
+> **Correction 2026-12-03.** La variante de restauration par `cp -a` vers un répertoire déjà existant
+> est retirée : elle pouvait créer `dist/dist` et `opencode-buddy/opencode-buddy`. La procédure
+> ci-dessous copie uniquement vers un chemin de staging **absent**, vérifie les empreintes, puis
+> effectue le remplacement par **renommage réversible**. Elle a été exercée dans un répertoire
+> temporaire isolé, sans toucher au bridge LIVE ni à un service.
+
+Rollback (restauration réversible par renommage) :
 
 Variables utilisées ci-dessous :
 `app="$HOME/.local/share/opencode-buddy/app"`,
 `backup="$HOME/.local/share/opencode-buddy/backups/reliability-9914355"`,
 `stamp="$(date +%Y%m%dT%H%M%SZ)"`.
 
-1. Arrêter le service : `systemctl --user stop opencode-buddy`.
-2. Vérifier la sauvegarde avant de toucher l'installation :
-   `sha256sum "$backup/app/bridge/dist/bridge.js" "$backup/app/plugin/opencode-buddy/index.js"`
-   (respectivement `5a3d1829…` et `0f123a05…` pour le build 0.1.0 sauvegardé).
-3. Renommer la version en cours, puis remettre l'ancienne par **renommage** (pas de `cp -a` vers un
-   répertoire existant, qui créerait `dist/dist` et `opencode-buddy/opencode-buddy`) :
+1. Arrêter le service : `systemctl --user stop opencode-buddy`. Ne pas lancer le bridge manuellement
+   en parallèle : un seul propriétaire du port.
+2. Vérifier la sauvegarde **avant** de toucher l'installation. La sauvegarde indépendante n'est
+   jamais déplacée ni supprimée :
    ```sh
-   app="$HOME/.local/share/opencode-buddy/app"
-   backup="$HOME/.local/share/opencode-buddy/backups/reliability-9914355"
-   stamp="$(date +%Y%m%dT%H%M%SZ)"
-   mv "$app/bridge/dist" "$app/bridge/dist.failed-$stamp"
-   mv "$app/bridge/dist.rollback-9914355" "$app/bridge/dist"
-   mv "$app/plugin/opencode-buddy" "$app/plugin/opencode-buddy.failed-$stamp"
-   mv "$app/plugin/opencode-buddy.rollback-9914355" "$app/plugin/opencode-buddy"
-   test ! -e "$app/bridge/dist/dist" && test ! -e "$app/plugin/opencode-buddy/opencode-buddy"
-   grep '"version"' "$app/plugin/opencode-buddy/package.json"   # doit afficher 0.1.0
+   test -f "$backup/app/bridge/dist/bridge.js"
+   test -f "$backup/app/plugin/opencode-buddy/index.js"
+   sha256sum "$backup/app/bridge/dist/bridge.js" \
+             "$backup/app/plugin/opencode-buddy/index.js"
+   # comparer aux empreintes enregistrées lors du déploiement
+   # (5a3d1829… et 0f123a05… pour le build 0.1.0 sauvegardé)
    ```
-   Si les répertoires `.rollback-9914355` ont déjà été consommés, restaurer depuis
-   `"$backup/app/bridge/dist"` et `"$backup/app/plugin/opencode-buddy"` après avoir renommé les
-   répertoires en cours en `.failed-$stamp` : la destination doit être **absente** avant le `cp -a`,
-   sinon `cp` imbrique `dist/dist`.
-4. Redémarrer le service et vérifier `bridge ready` + `peer` comme ci-dessus.
-5. Retour arrière du rollback (remettre la version 0.1.1) : arrêter le service, renommer les
+3. Préparer un staging **neuf** depuis les copies rapides si elles existent, sinon depuis la
+   sauvegarde indépendante. La destination doit être absente avant chaque `cp -a` ; c'est la seule
+   utilisation autorisée de `cp -a` :
+   ```sh
+   stage_dist="$app/bridge/dist.stage-$stamp"
+   stage_plugin="$app/plugin/opencode-buddy.stage-$stamp"
+   test ! -e "$stage_dist"
+   test ! -e "$stage_plugin"
+
+   if [ -d "$app/bridge/dist.rollback-9914355" ]; then
+     cp -a "$app/bridge/dist.rollback-9914355" "$stage_dist"
+   else
+     cp -a "$backup/app/bridge/dist" "$stage_dist"
+   fi
+   if [ -d "$app/plugin/opencode-buddy.rollback-9914355" ]; then
+     cp -a "$app/plugin/opencode-buddy.rollback-9914355" "$stage_plugin"
+   else
+     cp -a "$backup/app/plugin/opencode-buddy" "$stage_plugin"
+   fi
+
+   test ! -e "$stage_dist/dist"
+   test ! -e "$stage_plugin/opencode-buddy"
+   grep '"version"' "$stage_plugin/package.json"   # doit afficher 0.1.0
+   sha256sum "$stage_dist/bridge.js" "$stage_plugin/index.js"
+   ```
+   Si une empreinte ne correspond pas, s'arrêter : ne pas remplacer l'installation avec un staging
+   incomplet.
+4. Remplacer les composants exacts par renommage. Chaque destination est absente après le premier
+   `mv` ; aucun `cp -a` n'est fait vers `dist` ou `opencode-buddy` :
+   ```sh
+   mv "$app/bridge/dist" "$app/bridge/dist.failed-$stamp"
+   mv "$stage_dist" "$app/bridge/dist"
+   mv "$app/plugin/opencode-buddy" "$app/plugin/opencode-buddy.failed-$stamp"
+   mv "$stage_plugin" "$app/plugin/opencode-buddy"
+   ```
+   Si l'un des swaps échoue, exécuter le bloc inverse ci-dessous **avant** de redémarrer :
+   ```sh
+   if [ -e "$app/bridge/dist" ]; then mv "$app/bridge/dist" "$stage_dist"; fi
+   if [ -e "$app/bridge/dist.failed-$stamp" ]; then mv "$app/bridge/dist.failed-$stamp" "$app/bridge/dist"; fi
+   if [ -e "$app/plugin/opencode-buddy" ]; then mv "$app/plugin/opencode-buddy" "$stage_plugin"; fi
+   if [ -e "$app/plugin/opencode-buddy.failed-$stamp" ]; then mv "$app/plugin/opencode-buddy.failed-$stamp" "$app/plugin/opencode-buddy"; fi
+   ```
+5. Vérifier les composants restaurés, puis redémarrer le service et contrôler `bridge ready` +
+   `peer` comme ci-dessus :
+   ```sh
+   test ! -e "$app/bridge/dist/dist"
+   test ! -e "$app/plugin/opencode-buddy/opencode-buddy"
+   grep '"version"' "$app/plugin/opencode-buddy/package.json"   # doit afficher 0.1.0
+   sha256sum "$app/bridge/dist/bridge.js" "$app/plugin/opencode-buddy/index.js"
+   ```
+6. Retour arrière du rollback (remettre la version 0.1.1) : arrêter le service, renommer les
    répertoires restaurés en `.restored-$stamp`, puis remettre les `.failed-$stamp` à leur place par
-   `mv`. Aucun firmware, NVS ou partition n'est touché : le rollback est uniquement logiciel et
-   aucune migration de données n'est nécessaire. La copie complète
-   `backups/reliability-9914355/app` reste la sauvegarde indépendante.
+   `mv`. Conserver les `.restored-*` jusqu'à la confirmation ; la sauvegarde indépendante
+   `backups/reliability-9914355/app` reste intacte. Aucun firmware, NVS ou partition n'est touché :
+   le rollback est uniquement logiciel et aucune migration de données n'est nécessaire.
 
 ## 10. Limites et points non vérifiés
 
