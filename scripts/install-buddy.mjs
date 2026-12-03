@@ -9,13 +9,39 @@
 //   node install.mjs --prefix DIR --plugin-project PROJECT --apply
 //   node install.mjs --prefix DIR --plugin-global --apply
 //   node install.mjs --prefix DIR --autostart-output FILE --apply
+//   node install.mjs --prefix DIR --systemd-user --apply [--enable-service]
+//   node install.mjs --prefix DIR --rollback --apply
+//   node install.mjs --prefix DIR --diagnose
 //   node install.mjs --prefix DIR --uninstall --plugin-project PROJECT --apply
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir, platform as nodePlatform } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+import { linuxUnit } from './lib/startup.mjs';
+
+const NODE_MAJOR = Number.parseInt(process.versions.node.split('.')[0] ?? '', 10);
+if (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < 22) {
+  console.error(`OpenCode Buddy requires Node.js 22 or newer; this is ${process.version}.`);
+  console.error('Install Node.js 22+ from https://nodejs.org or the platform package manager, then re-run.');
+  process.exit(2);
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appDir = join(here, 'app');
@@ -25,45 +51,110 @@ const valueOf = (flag) => {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : undefined;
 };
+
+if (has('--help') || has('-h')) {
+  console.log(`OpenCode Buddy portable installer
+
+  --prefix DIR              Installation prefix (Linux: ~/.local/share/opencode-buddy;
+                            Windows: %LOCALAPPDATA%\\opencode-buddy)
+  --plugin-project PROJECT  Add the plugin to that project's opencode.json/jsonc
+  --plugin-global           Add the plugin to the user OpenCode configuration
+  --autostart-output FILE   Generate a user startup definition (not enabled)
+  --systemd-user            Install a systemd --user unit (Linux only)
+  --unit-output FILE        Override the unit path (requires --systemd-user)
+  --enable-service          Enable and start the user unit (requires --apply)
+  --rollback                Swap the installed app with the previous version
+  --diagnose                Run the read-only doctor on the installed app
+  --uninstall               Remove only the owned app, launchers and plugin entry
+  --apply                   Write changes (default is a dry-run)
+  --platform linux|win32    Target platform (default: this host)
+  --version                 Print the packaged application version
+
+No firmware is ever flashed. No administrator/root rights are required.`);
+  process.exit(0);
+}
+
+const platform = valueOf('--platform') ?? nodePlatform();
 const apply = has('--apply');
 const uninstall = has('--uninstall');
-const platform = valueOf('--platform') ?? nodePlatform();
+const rollback = has('--rollback');
+const diagnose = has('--diagnose');
+const pluginProject = valueOf('--plugin-project');
+const pluginGlobal = has('--plugin-global');
+const autostartOutput = valueOf('--autostart-output');
+const systemdUser = has('--systemd-user');
+const enableService = has('--enable-service');
+const unitOutput = valueOf('--unit-output');
+
 const expand = (value) => (value.startsWith('~') ? join(homedir(), value.slice(1)) : value);
 const prefix = resolve(expand(valueOf('--prefix') ?? (platform === 'win32'
   ? join(process.env.LOCALAPPDATA ?? homedir(), 'opencode-buddy')
   : join(homedir(), '.local', 'share', 'opencode-buddy'))));
-const pluginProject = valueOf('--plugin-project');
-const pluginGlobal = has('--plugin-global');
-const autostartOutput = valueOf('--autostart-output');
 const app = join(prefix, 'app');
 const manifest = join(prefix, 'install.json');
 const bin = join(prefix, 'bin');
+const previousDir = join(prefix, 'previous');
+const previousApp = join(previousDir, 'app');
 const launcherNames = platform === 'win32'
-  ? ['opencode-buddy.cmd', 'opencode-buddy-run.cmd']
-  : ['opencode-buddy', 'opencode-buddy-run'];
-
-const sourceRelative = relative(prefix, here);
-if (sourceRelative === '' || (!isAbsolute(sourceRelative) && sourceRelative !== '..' && !sourceRelative.startsWith('..' + sep))) {
-  throw new Error('Installation prefix may not contain the extracted installer.');
-}
-for (const path of [prefix, app, bin, manifest, ...launcherNames.map((name) => join(bin, name))]) {
-  if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error('Installation paths may not be symlinks.');
-}
-const installed = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : null;
-if (installed !== null && (installed.schema !== 1 || installed.app !== app || installed.platform !== platform)) {
-  throw new Error('Installation marker does not belong to this OpenCode Buddy prefix.');
-}
-if (installed === null && ([app, ...launcherNames.map((name) => join(bin, name))].some(existsSync))) {
-  throw new Error('The prefix contains an unowned app or launcher. Choose another prefix.');
-}
+  ? ['opencode-buddy.cmd', 'opencode-buddy-run.cmd', 'opencode-buddy-doctor.cmd']
+  : ['opencode-buddy', 'opencode-buddy-run', 'opencode-buddy-doctor'];
+const unitPath = resolve(unitOutput ?? (process.env.XDG_CONFIG_HOME !== undefined
+  ? join(process.env.XDG_CONFIG_HOME, 'systemd', 'user', 'opencode-buddy.service')
+  : join(homedir(), '.config', 'systemd', 'user', 'opencode-buddy.service')));
 
 if (!existsSync(appDir)) {
   console.error(`application tree not found at ${appDir}`);
   process.exit(2);
 }
+if (has('--version')) {
+  console.log(readAppVersion(appDir) ?? 'unknown');
+  process.exit(0);
+}
 if (pluginProject !== undefined && pluginGlobal) {
   console.error('choose either --plugin-project or --plugin-global');
   process.exit(2);
+}
+if (uninstall && rollback) {
+  console.error('choose either --uninstall or --rollback');
+  process.exit(2);
+}
+if (systemdUser && platform === 'win32') {
+  console.error('--systemd-user is Linux-only');
+  process.exit(2);
+}
+if (enableService && (!systemdUser || !apply)) {
+  console.error('--enable-service requires --systemd-user and --apply');
+  process.exit(2);
+}
+if (unitOutput !== undefined && !systemdUser) {
+  console.error('--unit-output requires --systemd-user');
+  process.exit(2);
+}
+if (enableService && basename(unitPath) !== 'opencode-buddy.service') {
+  console.error('--enable-service requires the unit file to be named opencode-buddy.service');
+  process.exit(2);
+}
+if (diagnose && (uninstall || rollback)) {
+  console.error('--diagnose cannot be combined with --uninstall or --rollback');
+  process.exit(2);
+}
+
+const sourceRelative = relative(prefix, here);
+if (sourceRelative === '' || (!isAbsolute(sourceRelative) && sourceRelative !== '..' && !sourceRelative.startsWith('..' + sep))) {
+  throw new Error('Installation prefix may not contain the extracted installer.');
+}
+
+function checksum(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+function readAppVersion(directory) {
+  try {
+    const value = JSON.parse(readFileSync(join(directory, 'bridge', 'package.json'), 'utf8')).version;
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 function run(command, commandArgs, cwd = here) {
@@ -85,26 +176,30 @@ function pluginArgs(mode) {
   return result;
 }
 
-function writeLauncher() {
-  mkdirSync(bin, { recursive: true });
-  if (platform === 'win32') {
-    const direct = join(bin, 'opencode-buddy.cmd');
-    writeFileSync(direct, `@echo off\r\nnode "%~dp0..\\app\\bin\\opencode-buddy.mjs" %*\r\n`);
-    const supervised = join(bin, 'opencode-buddy-run.cmd');
-    writeFileSync(supervised, `@echo off\r\nnode "%~dp0..\\app\\bin\\opencode-buddy-run.mjs" %*\r\n`);
-    return direct;
+function runDoctor() {
+  const doctor = join(app, 'bridge', 'dist', 'cli', 'doctor.js');
+  if (!existsSync(doctor)) {
+    console.error(`doctor not found at ${doctor}; install the app first`);
+    process.exit(2);
   }
-  const direct = join(bin, 'opencode-buddy');
-  writeFileSync(direct, `#!/bin/sh\nexec node "${join(prefix, 'app', 'bin', 'opencode-buddy.mjs')}" "$@"\n`);
-  chmodSync(direct, 0o755);
-  const supervised = join(bin, 'opencode-buddy-run');
-  writeFileSync(supervised, `#!/bin/sh\nexec node "${join(prefix, 'app', 'bin', 'opencode-buddy-run.mjs')}" "$@"\n`);
-  chmodSync(supervised, 0o755);
-  return direct;
+  run(nodeBin(), [doctor]);
 }
 
-function checksum(path) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
+function installedManifest() {
+  return existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : null;
+}
+
+const installed = installedManifest();
+if (installed !== null && (installed.schema !== 1 || installed.app !== app || installed.platform !== platform)) {
+  throw new Error('Installation marker does not belong to this OpenCode Buddy prefix.');
+}
+const ownedPaths = [prefix, app, bin, manifest, previousDir, ...launcherNames.map((name) => join(bin, name))];
+if (systemdUser || installed?.systemd) ownedPaths.push(unitPath);
+for (const path of ownedPaths) {
+  if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error('Installation paths may not be symlinks.');
+}
+if (installed === null && ([app, previousDir, ...launcherNames.map((name) => join(bin, name))].some(existsSync))) {
+  throw new Error('The prefix contains an unowned app, previous version or launcher. Choose another prefix.');
 }
 
 function startupTarget(previous) {
@@ -117,32 +212,134 @@ function startupTarget(previous) {
   return path;
 }
 
+function writeLaunchers() {
+  mkdirSync(bin, { recursive: true });
+  const targets = platform === 'win32'
+    ? [
+        ['opencode-buddy.cmd', 'opencode-buddy.mjs'],
+        ['opencode-buddy-run.cmd', 'opencode-buddy-run.mjs'],
+        ['opencode-buddy-doctor.cmd', 'opencode-buddy-doctor.mjs'],
+      ]
+    : [
+        ['opencode-buddy', 'opencode-buddy.mjs'],
+        ['opencode-buddy-run', 'opencode-buddy-run.mjs'],
+        ['opencode-buddy-doctor', 'opencode-buddy-doctor.mjs'],
+      ];
+  for (const [name, target] of targets) {
+    const path = join(bin, name);
+    if (platform === 'win32') {
+      writeFileSync(path, `@echo off\r\nnode "%~dp0..\\app\\bin\\${target}" %*\r\n`);
+    } else {
+      writeFileSync(path, `#!/bin/sh\nexec node "${join(prefix, 'app', 'bin', target)}" "$@"\n`);
+      chmodSync(path, 0o755);
+    }
+  }
+  return join(bin, launcherNames[0]);
+}
+
+// Copies the current app to prefix/previous/app and installs the packaged app.
+// The copy (not a move) keeps a working app in place until the final swap, so a
+// failed copy or a failed rename cannot leave the installation without an app.
 function replaceApp() {
   mkdirSync(prefix, { recursive: true });
   const work = mkdtempSync(join(prefix, '.install-'));
   const next = join(work, 'next');
-  const previous = join(work, 'previous');
+  const stagedPrevious = join(work, 'previous');
+  const old = join(work, 'old');
+  let hadApp = false;
+  let swapped = false;
   try {
     cpSync(appDir, next, { recursive: true });
-    if (existsSync(app)) renameSync(app, previous);
-    try {
+    if (existsSync(app)) {
+      hadApp = true;
+      cpSync(app, stagedPrevious, { recursive: true });
+      rmSync(previousDir, { recursive: true, force: true });
+      mkdirSync(previousDir, { recursive: true });
+      renameSync(stagedPrevious, previousApp);
+      renameSync(app, old);
+      try {
+        renameSync(next, app);
+        swapped = true;
+      } catch (error) {
+        if (!existsSync(app) && existsSync(old)) renameSync(old, app);
+        throw error;
+      }
+    } else {
       renameSync(next, app);
-    } catch (error) {
-      if (existsSync(previous)) renameSync(previous, app);
-      throw error;
+      swapped = true;
     }
   } finally {
-    // Preserve the previous copy if it could not be restored.
-    if (existsSync(app) || !existsSync(previous)) rmSync(work, { recursive: true, force: true });
+    if (swapped) rmSync(work, { recursive: true, force: true });
+  }
+  return hadApp
+    ? {
+        version: installed?.version ?? readAppVersion(previousApp),
+        path: previousApp,
+        installedAt: installed?.installedAt ?? null,
+      }
+    : null;
+}
+
+function writeManifest({ previous, systemd, startup }) {
+  const now = new Date().toISOString();
+  const content = {
+    schema: 1,
+    version: readAppVersion(app),
+    platform,
+    app,
+    startup: startup ?? installed?.startup,
+    systemd: systemd ?? installed?.systemd,
+    previous: previous ?? installed?.previous,
+    installedAt: installed?.installedAt ?? now,
+    updatedAt: now,
+  };
+  writeFileSync(manifest, `${JSON.stringify(content, null, 2)}\n`);
+  return content;
+}
+
+function systemdUnitFor() {
+  return linuxUnit(prefix);
+}
+
+function installSystemdUnit() {
+  const content = systemdUnitFor();
+  if (existsSync(unitPath)) {
+    if (!installed?.systemd || lstatSync(unitPath).isSymbolicLink() || checksum(unitPath) !== installed.systemd.sha256) {
+      throw new Error(`The systemd unit ${unitPath} already exists and is not owned by this installation.`);
+    }
+  }
+  mkdirSync(dirname(unitPath), { recursive: true });
+  writeFileSync(unitPath, content);
+  return { path: unitPath, sha256: checksum(unitPath), enabled: installed?.systemd?.enabled === true };
+}
+
+function enableSystemdUnit() {
+  const reload = spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
+  if (reload.error || reload.status !== 0) {
+    throw new Error('systemctl --user daemon-reload failed; the unit was written but not enabled');
+  }
+  const enable = spawnSync('systemctl', ['--user', 'enable', '--now', 'opencode-buddy.service'], { stdio: 'inherit' });
+  if (enable.error || enable.status !== 0) {
+    throw new Error('systemctl --user enable --now failed; the unit was written but not enabled');
   }
 }
+
+function disableSystemdUnit() {
+  const disable = spawnSync('systemctl', ['--user', 'disable', '--now', 'opencode-buddy.service'], { stdio: 'inherit' });
+  if (disable.error || disable.status !== 0) {
+    console.warn('systemctl --user disable --now failed; remove the unit manually if it is still enabled.');
+  }
+}
+
+// --- uninstall --------------------------------------------------------------
 
 if (uninstall) {
   if (pluginProject !== undefined || pluginGlobal) {
     run(nodeBin(), [join(appDir, 'scripts', 'install-buddy-plugin.mjs'), ...pluginArgs('uninstall')]);
   }
   if (!apply) {
-    console.log(`DRY-RUN would remove ${prefix} (only OpenCode Buddy's own app/launcher)`);
+    console.log(`DRY-RUN would remove ${prefix} (only OpenCode Buddy's own app, previous copy and launchers)`);
+    if (installed?.systemd) console.log(`DRY-RUN would remove the owned unit ${installed.systemd.path} and disable it if enabled`);
     process.exit(0);
   }
   if (installed !== null) {
@@ -151,19 +348,106 @@ if (uninstall) {
       if (!lstatSync(startup.path).isSymbolicLink() && checksum(startup.path) === startup.sha256) rmSync(startup.path);
       else console.warn('The startup definition was modified and was preserved.');
     }
+    const systemd = installed.systemd;
+    if (typeof systemd?.path === 'string' && existsSync(systemd.path)) {
+      if (!lstatSync(systemd.path).isSymbolicLink() && checksum(systemd.path) === systemd.sha256) {
+        if (systemd.enabled === true) disableSystemdUnit();
+        rmSync(systemd.path);
+        const reload = spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
+        if (reload.error || reload.status !== 0) console.warn('systemctl --user daemon-reload failed after removing the unit.');
+      } else {
+        console.warn('The systemd unit was modified and was preserved.');
+      }
+    }
     rmSync(app, { recursive: true, force: true });
+    rmSync(previousDir, { recursive: true, force: true });
     for (const name of launcherNames) rmSync(join(bin, name), { force: true });
     rmSync(manifest);
+    // Remove only directories that are now empty; a user file keeps them.
+    try {
+      if (existsSync(bin) && readdirSync(bin).length === 0) rmdirSync(bin);
+    } catch {
+      // A non-empty or busy directory is left in place deliberately.
+    }
+    try {
+      if (existsSync(prefix) && readdirSync(prefix).length === 0) rmdirSync(prefix);
+    } catch {
+      // A non-empty or busy prefix is left in place deliberately.
+    }
   }
-  console.log('Removed the owned app and launchers, if installed.');
-  console.log('OpenCode itself, unrelated plugins, MCP servers and user configuration are untouched.');
+  console.log('Removed the owned app, previous copy, launchers and unit, if installed.');
+  console.log('OpenCode itself, unrelated plugins, MCP servers, user configuration and settings are untouched.');
   process.exit(0);
 }
 
+// --- rollback ---------------------------------------------------------------
+
+if (rollback) {
+  if (installed === null) {
+    console.error('no installation marker; cannot roll back');
+    process.exit(2);
+  }
+  const previous = installed.previous;
+  if (previous === null || typeof previous?.path !== 'string' || !existsSync(previous.path)) {
+    console.error('no previous app is available; run an upgrade first');
+    process.exit(2);
+  }
+  if (!existsSync(app)) {
+    console.error(`the current app at ${app} is missing; reinstall before rolling back`);
+    process.exit(2);
+  }
+  const previousVersion = readAppVersion(previous.path);
+  if (previousVersion === null) {
+    console.error(`the previous app at ${previous.path} has no readable version`);
+    process.exit(2);
+  }
+  if (!apply) {
+    console.log(`DRY-RUN would restore ${previousVersion} from ${previous.path}`);
+    console.log(`and keep ${installed.version} as the new rollback target.`);
+    console.log('Nothing modified. Re-run with --apply.');
+    process.exit(0);
+  }
+  const currentVersion = installed.version ?? readAppVersion(app);
+  const work = mkdtempSync(join(prefix, '.rollback-'));
+  const current = join(work, 'current');
+  let movedCurrent = false;
+  try {
+    if (existsSync(app)) {
+      renameSync(app, current);
+      movedCurrent = true;
+    }
+    renameSync(previous.path, app);
+    rmSync(previousDir, { recursive: true, force: true });
+    mkdirSync(previousDir, { recursive: true });
+    if (movedCurrent) renameSync(current, previousApp);
+    writeManifest({ previous: { version: currentVersion, path: previousApp, installedAt: installed.installedAt ?? null } });
+    console.log(`rolled back to ${readAppVersion(app) ?? previousVersion}`);
+    console.log(`previous target is now ${currentVersion}`);
+    console.log('The plugin entry, startup definition, unit and settings were not changed.');
+  } catch (error) {
+    if (!existsSync(app) && movedCurrent && existsSync(current)) renameSync(current, app);
+    throw error;
+  } finally {
+    if (existsSync(app)) rmSync(work, { recursive: true, force: true });
+  }
+  process.exit(0);
+}
+
+// --- diagnose only ----------------------------------------------------------
+
+if (diagnose && !apply) {
+  runDoctor();
+  process.exit(0);
+}
+
+// --- dry-run ----------------------------------------------------------------
+
 if (!apply) {
-  console.log(`DRY-RUN prefix=${prefix} platform=${platform}`);
+  console.log(`DRY-RUN prefix=${prefix} platform=${platform} version=${readAppVersion(appDir) ?? 'unknown'}`);
   console.log(`would copy ${appDir} -> ${prefix}/app`);
-  console.log(`would create ${join(prefix, 'bin', platform === 'win32' ? 'opencode-buddy.cmd' : 'opencode-buddy')}`);
+  console.log(`would create ${join(bin, launcherNames[0])} (and the run/doctor launchers)`);
+  if (existsSync(app)) console.log(`would keep the current app as ${previousApp} for --rollback`);
+  if (systemdUser) console.log(`would write ${unitPath}${enableService ? ' and enable it' : ' (not enabled)'}`);
   if (pluginProject !== undefined || pluginGlobal) {
     run(nodeBin(), [join(appDir, 'scripts', 'install-buddy-plugin.mjs'), ...pluginArgs('install')]);
   }
@@ -174,21 +458,40 @@ if (!apply) {
   process.exit(0);
 }
 
+// --- install/upgrade --------------------------------------------------------
+
 const startupPath = startupTarget(installed?.startup);
-replaceApp();
-const launcher = writeLauncher();
+const previous = replaceApp();
+const launcher = writeLaunchers();
+let systemd = installed?.systemd;
+if (systemdUser) systemd = installSystemdUnit();
+
 let startup = installed?.startup;
 if (startupPath !== undefined) {
   run(nodeBin(), [join(appDir, 'scripts', 'autostart.mjs'), '--platform', platform, '--app-dir', prefix, '--output', startupPath, '--apply']);
   startup = { path: startupPath, sha256: checksum(startupPath) };
 }
-writeFileSync(
-  join(prefix, 'install.json'),
-  `${JSON.stringify({ schema: 1, version: JSON.parse(readFileSync(join(appDir, 'bridge', 'package.json'), 'utf8')).version, platform, app, startup, installedAt: new Date().toISOString() }, null, 2)}\n`,
-);
-console.log(`installed ${prefix}`);
+writeManifest({ previous, systemd, startup });
+console.log(`installed ${prefix} (${readAppVersion(app) ?? 'unknown'})`);
 console.log(`launcher ${launcher}`);
+if (systemdUser) console.log(`systemd unit ${unitPath}${enableService ? '' : ' (written, not enabled)'}`);
+
 if (pluginProject !== undefined || pluginGlobal) {
   run(nodeBin(), [join(appDir, 'scripts', 'install-buddy-plugin.mjs'), ...pluginArgs('install')]);
 }
+
+if (enableService) {
+  try {
+    enableSystemdUnit();
+    const current = installedManifest();
+    writeManifest({ previous: current?.previous, systemd: { ...current?.systemd, enabled: true }, startup: current?.startup });
+    console.log('systemd user unit enabled and started.');
+  } catch (error) {
+    console.error(`FAIL ${error.message}`);
+    console.error('The app is installed; enable the unit manually after fixing systemd.');
+    process.exit(1);
+  }
+}
+
+if (diagnose) runDoctor();
 console.log('No firmware was flashed. Start the bridge with the launcher when a compatible device is present.');

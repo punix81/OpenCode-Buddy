@@ -189,6 +189,37 @@ on a native physical host under the Phase 6 rules.
 See [multi-session implementation](multi-session-implementation.md),
 [design](design/multi-session-dashboard.md) and [evidence](evidence/multi-session-tests.md).
 
+## Phase 7 — Pilot distribution (2026-12-03)
+
+**Goal:** three additional colleagues receive a working Buddy with an installation as simple as
+possible, without exposing the Product Owner's personal configuration or flash backups.
+
+Delivered: 0.3.0 host packages for Linux x64 and Windows x64 (install, doctor, optional
+autostart/systemd user unit, upgrade, rollback, clean uninstall), a blank-board ESP32-C3
+provisioning kit with a verified manifest and a safe dry-run CLI, QUICKSTART in EN/FR/DE, a printable
+gesture card, a per-board manufacturing checklist, release notes, a privacy audit and isolated
+installer tests. The validated firmware `e7149e62…` is reused byte-for-byte; RC1 and the historical
+backups are untouched.
+
+**Status: PREPARED, NOT CLOSED.** Open gates:
+
+1. **Kit privacy decision** — the preserved validated `firmware.bin` embeds Arduino core build paths
+   containing the operator's home directory. The host packages are clean. The kit is blocked for
+   handover until the Product Owner accepts the closed-pilot risk or authorizes a path-clean rebuild
+   and its hardware validation.
+2. **Hardware provisioning** — no new board has been flashed; each needs explicit per-board approval
+   and the manufacturing checklist.
+3. **Windows native validation** — the archive is cross-built from Linux; native install, named pipe,
+   COM discovery, startup and shutdown are not yet recorded.
+4. **Enclosure** — no STL/STEP/3MF model exists; the printable shell is not distributable.
+5. **Host distribution acceptance** — Linux install/upgrade/rollback/uninstall passed in isolated
+   directories; the colleague-facing acceptance on their machines is still a pilot task.
+
+See [the Phase 7 report](phase-7-report.md), the [pilot documentation](pilot/), the
+[release notes](pilot/release-notes-0.3.0.md) and the
+[known gaps](pilot/distribution-gaps.md). No firmware is flashed and no remote publication happens
+in Phase 7; remote publication is handled by the Product Owner.
+
 ## Cross-phase rules
 
 - No phase may relax a constraint in `docs/requirements.md` §4 without an explicit decision record.

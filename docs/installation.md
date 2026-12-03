@@ -1,125 +1,137 @@
 # Installation
 
-Date: 2026-11-27. Phase 6 provides a portable installation path. Windows x64 ZIP creation and
-user-scope install, reinstall, fixture upgrade and uninstall were exercised on native Windows 11.
-See [Checkpoint B evidence](evidence/phase-6-checkpoint-b.md).
+Date: 2026-12-03. **Pilot Edition 0.3.0.** See the user guides in
+[docs/pilot/quickstart-en.md](pilot/quickstart-en.md), [FR](pilot/quickstart-fr.md) and
+[DE](pilot/quickstart-de.md) for the colleague-facing procedure. This document is the engineering
+reference.
 
-> The hardware acceptance (cold boots, USB reconnections, soak, endurance, six-screen and
-> performance validation) remains deferred to Phase 6 Checkpoints B/C/D on a native physical
-> Windows/Linux computer. The VMware/Ubuntu USB-redirection environment is not the reference.
+> The host packages are prepared and tested in isolated directories. Windows native validation of
+> the 0.3.0 archive is pending; it was cross-built from Linux. The provisioning kit is verified and
+> dry-run only; **no new board was flashed**. Cold boots, USB reconnections, soak, endurance,
+> six-screen and performance validation remain Phase 6 gates on a native physical host.
 
 ## 1. Prerequisites
 
 | Item | Requirement |
 | --- | --- |
 | Node.js | 22 or newer on the user computer (runtime, not a compiler) |
-| OpenCode | v2; plugin verified with 2.4.1 on the earlier baseline and 2.4.2 on Windows |
-| Device | ESP32-C3 with a compatible OpenCode Buddy firmware and the documented wiring |
-| OS | Native Linux (Ubuntu/Debian first) or native Windows 10/11; no VMware USB passthrough |
-| Firmware | RC1 `dd7d1d57…` is an application-only image; a blank device needs a separately approved initial full installation |
+| OpenCode | v2; plugin verified with 2.4.1 and 2.4.2 on the earlier Windows baseline |
+| Device | ESP32-C3 with a compatible Buddy firmware and the documented wiring |
+| OS | Linux x64 or native Windows 10/11 x64; no VMware USB passthrough |
+| Firmware | validated multi-session `e7149e62…` (0.2.0); the pilot kit provisions a blank board |
+| Rights | a normal user account; no administrator/root rights |
 
-No administrator/root rights are required for a user-scoped install. No telemetry or network
-service is installed.
+No telemetry or network service is installed. Node.js is not bundled; the installers detect it and
+refuse to continue silently without a supported version.
 
-## 2. Build a portable package (build machine)
+## 2. Build the pilot release
 
-```sh
-# Linux build host
-node scripts/package-portable.mjs --out release
-# -> release/opencode-buddy-<version>-linux-<arch>/ and .tar.gz + .sha256
-
-# Windows build host (native, not the Ubuntu VM)
-powershell -ExecutionPolicy Bypass -File installer/windows/build.ps1
-```
-
-The tree contains the compiled bridge (`tsc`), runtime-only `node_modules` (SerialPort prebuilds),
-the plugin, the installer and the firmware manifest. The user does not compile TypeScript and does
-not run `npm install`. Node.js itself is not bundled yet; this is a deliberate Checkpoint A choice.
-
-## 3. Install (Linux, user scope)
+From a Linux x64 build host:
 
 ```sh
-tar -xzf opencode-buddy-<version>-linux-<arch>.tar.gz
-cd opencode-buddy-<version>-linux-<arch>
-
-# Preview only (default): no file is written
-node install.mjs --prefix ~/.local/share/opencode-buddy \
-  --plugin-project /path/to/project
-
-# Install the app and add the plugin to that project's opencode.json/jsonc
-node install.mjs --prefix ~/.local/share/opencode-buddy \
-  --plugin-project /path/to/project --apply
-
-# Start manually
-~/.local/share/opencode-buddy/bin/opencode-buddy
+node scripts/build-pilot-release.mjs
+# Linux archive + Windows cross-build + provisioning kit + docs + tests + audit + SHA256SUMS
 ```
 
-- Default prefix: `~/.local/share/opencode-buddy`; launcher `~/.local/bin/opencode-buddy` is not
-  created automatically by the portable installer; use the prefix launcher or add it to `PATH`.
-- The plugin installer is dry-run by default, preserves JSONC comments/providers/MCP/skills/other
-  plugins, writes a timestamped backup before `--apply`, and is idempotent.
-- `--plugin-global` is explicit and must be used deliberately; it is never used by development tests.
-- `--autostart-output FILE` generates an optional user startup definition; it does not enable a
-  service. The generated supervisor retries with bounded backoff (5 s → 30 s).
-- Configuration is read from `BUDDY_CONFIG`, an existing `config.local.json` (development), or
-  `$XDG_CONFIG_HOME/opencode-buddy/config.json` / `~/.config/opencode-buddy/config.json`. See
-  [configuration](configuration.md).
+Individual steps:
 
-## 4. Install (Windows x64)
+```sh
+node scripts/package-portable.mjs --out release --platform linux
+node scripts/package-portable.mjs --out release --platform win32 --cross
+node scripts/build-firmware-kit.mjs --out release
+node scripts/test-pilot-release.mjs --release release
+node scripts/audit-distribution.mjs --release release
+```
 
-The portable ZIP includes compiled bridge JavaScript, the Windows named-pipe host, SerialPort
-prebuilds, the plugin and a PowerShell wrapper. Node.js is a runtime prerequisite. Building from
-source also uses the Windows .NET Framework C# compiler. After verifying the ZIP SHA-256, extract it
-and run the wrapper from Windows PowerShell.
+The cross-build is explicit and only supports Linux x64 → Windows x64. A native Windows release is
+built on Windows with `installer/windows/build.ps1`; the .NET Framework compiler builds the
+named-pipe host. The user never compiles TypeScript or runs `npm install`.
+
+## 3. Linux (user scope)
+
+```sh
+tar -xzf opencode-buddy-0.3.0-linux-x64.tar.gz
+cd opencode-buddy-0.3.0-linux-x64
+
+./linux/install.sh --plugin-project /path/to/project          # dry-run
+./linux/install.sh --plugin-project /path/to/project --apply  # install
+~/.local/share/opencode-buddy/bin/opencode-buddy              # start
+```
+
+- Default prefix: `~/.local/share/opencode-buddy`.
+- The plugin entry is added to that project's `opencode.json`/`opencode.jsonc`; other plugins,
+  providers, MCP servers, skills and agents are preserved, with a timestamped backup.
+- `--plugin-global` is explicit and edits the user OpenCode configuration.
+- Optional systemd **user** unit: `./linux/install-service.sh --apply` writes and enables
+  `opencode-buddy.service`. Without `--apply` it only prints the plan. No sudo and no system unit.
+- Doctor: `./linux/doctor.sh` (read-only; never opens the port).
+- Update: run the new archive's installer with the same prefix/project. The previous app is kept.
+- Rollback: `./linux/install.sh --rollback --apply`.
+- Uninstall: `./linux/uninstall.sh --plugin-project /path/to/project --apply`.
+- Serial permissions: add the user to `dialout` and log out/in; never run as root.
+
+## 4. Windows (user scope)
 
 ```powershell
-.\windows\install.ps1 -PluginProject C:\path\to\project
-# review the preview, then run the same command with -Apply
+Expand-Archive .\opencode-buddy-0.3.0-win32-x64.zip -DestinationPath .
+cd .\opencode-buddy-0.3.0-win32-x64
+
+powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 `
+  -PluginProject C:\path\to\project
+powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 `
+  -PluginProject C:\path\to\project -Apply
 & "$env:LOCALAPPDATA\opencode-buddy\bin\opencode-buddy.cmd"
 ```
 
-User scope only (`%LOCALAPPDATA%\opencode-buddy`), no elevation, no visible console for startup, no
-firmware flash. This is an unsigned portable ZIP with a wrapper. Follow the host's normal script
-execution and SmartScreen policies. Use `-StartupOutput` with an isolated filename to inspect the
-generated definition. `-AutoStart -Apply` writes into the real user Startup folder and changes
-startup behavior at the next login.
-On the verified OpenCode version, `opencode debug paths config` reports the
-profile's `.config\opencode` directory by default. Buddy stores its own
-settings separately in `%APPDATA%\opencode-buddy`.
+- Default prefix: `%LOCALAPPDATA%\opencode-buddy`.
+- The first `-Apply` compiles `pipe-host.exe` with the in-box .NET Framework compiler. No admin, no
+  download. `-SkipPipeHost` is diagnostic only.
+- Optional `-AutoStart` writes a hidden per-user Startup `.vbs`; no service, no elevation.
+- Doctor: `.\windows\doctor.ps1`; rollback: `.\windows\rollback.ps1 -Apply`; uninstall:
+  `.\windows\uninstall.ps1 -PluginProject C:\path\to\project -Apply`.
+- The ZIP is unsigned. Follow the host's SmartScreen/script policy; never disable a security control.
+- **Native validation is pending**: install, named pipe/ACL, COM discovery, plugin config, startup
+  and shutdown must be recorded on a native Windows host before support is claimed.
 
-## 5. Update and uninstall
+## 5. Plugin configuration
 
-- Update: stop the bridge and run the new archive's installer using the same prefix and project.
-  Existing configuration, files outside the owned app, and plugin backups are preserved.
-- Uninstall:
-  ```sh
-  node install.mjs --prefix ~/.local/share/opencode-buddy \
-    --plugin-project /path/to/project --uninstall --apply
-  ```
-  On Windows use `-Uninstall -Apply` with the same prefix and project. The installer removes the
-  manifest-owned app, Buddy launchers, the matching Buddy plugin entry and any unchanged startup
-  definition it recorded. It retains the rest of the prefix, settings and backups.
-- Firmware is never erased by an uninstall; rollback follows
-  [firmware management](firmware-management.md).
+The installer edits only the `plugins` (or legacy `plugin`) array and writes a timestamped backup.
+The configured path must be a **directory**. Restart OpenCode normally after the change; never run
+`opencode service restart` while an agent session is running. The plugin runs inside the server and
+forwards only normalized, allowlisted state.
 
-## 6. Development installation
+## 6. Firmware
 
-```sh
-cd bridge
-npm ci
-npm run live          # LIVE, default
-npm run mock -- --scenario all-states   # MOCK
-npm run diagnose      # device/link diagnostic
-node ../scripts/install-buddy-plugin.mjs --project <dir>   # dry-run
-```
+Two procedures exist and must not be confused:
+
+| Procedure | Use | Status |
+| --- | --- | --- |
+| Application-only update at `0x10000` | A device that already has the compatible bootloader, partitions and OTA selector | Validated in Phase 4.1/RC1; explicit approval per device |
+| Blank-board kit (bootloader `0x0`, partitions `0x8000`, OTA `0xe000`, app `0x10000`) | A new ESP32-C3 Super Mini | Prepared and dry-run verified; **no hardware flash yet** |
+
+The pilot kit is `release/opencode-buddy-provisioning-kit-0.3.0/` with
+`provisioning/pilot-manifest.json`. It writes only those four parts; NVS and the unused partitions
+are never written. `scripts/provision-esp32.mjs` registers the board MAC, checks chip/flash, refuses
+a non-blank application without a reviewed reason, requires the board id, manifest digest and
+registered MAC, writes, reads back and records the result. See
+[provisioning/README.md](../provisioning/README.md).
+
+**Blocker:** the preserved validated `firmware.bin` embeds Arduino core source paths containing the
+build operator's home directory. The host packages are clean. The kit is blocked for handover until
+the Product Owner accepts the closed-pilot risk or authorizes a path-clean rebuild and validation.
+See [distribution gaps](pilot/distribution-gaps.md) §8. No flash is authorized by this document.
 
 ## 7. Verification and limitations
 
-- `scripts/qa.sh --coverage` runs the bridge/plugin/script/firmware host/preview gates.
-- `scripts/qa.ps1 -Coverage` runs the compatible bridge/plugin/script/protocol/configuration gates on
-  native Windows. Build the Windows pipe host before running a development LIVE bridge.
+- `scripts/qa.sh` runs typecheck, lint, bridge/plugin/script tests, protocol, firmware host tests and
+  the preview.
+- `scripts/test-pilot-release.mjs` extracts the built archives and tests Linux install, upgrade,
+  rollback, unit writing, uninstall, the Windows install logic (AUTOMATED/MOCK) and the kit dry-run
+  in isolated directories.
+- `scripts/audit-distribution.mjs` scans staged trees and archives for personal markers, private
+  backups and unexpected binaries. The host packages pass; the kit has the documented firmware
+  finding above.
 - `node scripts/firmware-verify.mjs --manifest firmware/rc1-manifest.json --image <rc1.bin> --plan`
-  verifies the frozen firmware and prints the plan; it never flashes.
-- Windows pipe, ACL, archive and COM discovery evidence is in
-  [Checkpoint B](evidence/phase-6-checkpoint-b.md). USB handshake, physical reconnection,
-  cold boots, panel matrix and endurance remain hardware gates.
+  verifies RC1 and prints the application-only plan; it never flashes.
+- No enclosure STL exists (`hardware/enclosure/` has only a README); see
+  [distribution gaps](pilot/distribution-gaps.md) §1.

@@ -1,0 +1,103 @@
+{
+  "schema": 2,
+  "label": "OpenCode Buddy 0.3.0 Pilot Edition — blank ESP32-C3 provisioning",
+  "distributionVersion": "0.3.0",
+  "firmwareVersion": "0.2.0",
+  "protocolMajor": 1,
+  "target": {
+    "chip": "esp32c3",
+    "board": "esp32-c3-devkitm-1",
+    "module": "ESP32-C3 Super Mini",
+    "flashSize": "4MB",
+    "usbVendorId": "303a",
+    "usbProductId": "1001"
+  },
+  "toolchain": {
+    "platformioPlatform": "espressif32@6.5.0",
+    "framework": "framework-arduinoespressif32@3.20014.231204",
+    "flashMode": "qio",
+    "flashFrequency": "80m"
+  },
+  "image": {
+    "label": "Validated multi-session application (experimental line, preserved)",
+    "sourceBuild": "firmware/.pio/build/supermini/firmware.bin",
+    "sha256": "e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac",
+    "size": 419696
+  },
+  "parts": [
+    {
+      "name": "bootloader",
+      "file": "bootloader.bin",
+      "offset": "0x0",
+      "size": 13200,
+      "sha256": "b800a76c85c19db0bf5e40331d11736feae2c783d70d36f4d2b6fd8bda0ec32e",
+      "purpose": "Second-stage ESP-IDF bootloader built for the ESP32-C3 Super Mini."
+    },
+    {
+      "name": "partition-table",
+      "file": "partitions.bin",
+      "offset": "0x8000",
+      "size": 3072,
+      "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+      "purpose": "Arduino default 4 MB layout: NVS, otadata, two OTA slots, SPIFFS, coredump."
+    },
+    {
+      "name": "ota-data",
+      "file": "boot_app0.bin",
+      "offset": "0xe000",
+      "size": 8192,
+      "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+      "purpose": "Initial OTA selector, pinned to app0 (ota_0) so a blank board boots the written application."
+    },
+    {
+      "name": "application",
+      "file": "firmware.bin",
+      "offset": "0x10000",
+      "size": 419696,
+      "sha256": "e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac",
+      "purpose": "Validated multi-session application image. No firmware source was changed for 0.3.0."
+    }
+  ],
+  "partitionTable": [
+    { "name": "nvs", "type": "data", "subtype": "nvs", "offset": "0x9000", "size": "0x5000" },
+    { "name": "otadata", "type": "data", "subtype": "ota", "offset": "0xe000", "size": "0x2000" },
+    { "name": "app0", "type": "app", "subtype": "ota_0", "offset": "0x10000", "size": "0x140000" },
+    { "name": "app1", "type": "app", "subtype": "ota_1", "offset": "0x150000", "size": "0x140000" },
+    { "name": "spiffs", "type": "data", "subtype": "spiffs", "offset": "0x290000", "size": "0x160000" },
+    { "name": "coredump", "type": "data", "subtype": "coredump", "offset": "0x3f0000", "size": "0x10000" }
+  ],
+  "neverWritten": [
+    {
+      "name": "nvs",
+      "offset": "0x9000",
+      "size": "0x5000",
+      "reason": "Each board keeps its own NVS, language, quiet mode and last screen. Never clone a personal NVS."
+    },
+    {
+      "name": "app1",
+      "offset": "0x150000",
+      "size": "0x140000",
+      "reason": "Empty OTA slot. Not used by this single-application pilot."
+    },
+    {
+      "name": "spiffs",
+      "offset": "0x290000",
+      "size": "0x160000",
+      "reason": "Unused filesystem partition; left factory-erased."
+    },
+    {
+      "name": "coredump",
+      "offset": "0x3f0000",
+      "size": "0x10000",
+      "reason": "Unused coredump partition; left factory-erased."
+    }
+  ],
+  "rules": {
+    "applicationOnly": false,
+    "blankBoardOnly": true,
+    "requiresExplicitApprovalPerBoard": true,
+    "fullDumpAllowed": false,
+    "personalBackupAllowed": false,
+    "note": "This kit writes only the four parts above. It never reads or writes NVS, never clones a full personal dump and never authorizes a flash by itself."
+  }
+}

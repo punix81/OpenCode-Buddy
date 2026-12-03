@@ -59,3 +59,22 @@ document are the reference.
 - The prepared Windows installer is unsigned. SmartScreen/Defender warnings must be documented and
   never bypassed or disabled.
 - The frozen RC1 firmware and the Phase 4.1 rollback retain the notices described in section 2.
+
+## Pilot Edition 0.3.0 packaging notes (2026-12-03)
+
+- `scripts/collect-licenses.mjs` walks the packaged runtime `node_modules` and copies every shipped
+  license file into `THIRD_PARTY_LICENSES/` with an `INDEX.json`/`INDEX.md`. The pilot build found
+  21 runtime packages, all with a declared license and a license text.
+- Each host archive ships `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES/` and
+  `sbom.cdx.json` (CycloneDX from the Phase 6 evidence). The provisioning kit ships `LICENSE` and
+  `THIRD_PARTY_NOTICES.md`.
+- No new runtime dependency was added. The only runtime dependency remains `serialport` 13.0.0
+  (MIT) with its MIT-licensed transitive packages. Node.js 22+ remains a prerequisite and is not
+  bundled; if a future package bundles it, the Node.js MIT notice and third-party notices must be
+  added.
+- The Windows named-pipe host (`installer/windows/pipe-host.cs`) is project code, compiled locally
+  with the in-box .NET Framework compiler. It is not a redistributed third-party binary.
+- The firmware binary links the Arduino core (LGPL-2.1), ESP-IDF (Apache-2.0), LovyanGFX (BSD-2) and
+  ArduinoJson (MIT); the source and rebuild instructions are in this repository. The pilot kit does
+  not relicense them.
+- The archives are unsigned and contain no code-signing certificate.

@@ -1,6 +1,6 @@
 {
   "name": "opencode-buddy-bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local bridge between OpenCode Buddy firmware and normalized state sources.",
@@ -14,6 +14,7 @@
     "validate:protocol": "tsx scripts/validate-protocol.ts",
     "mock": "tsx src/cli/mock.ts",
     "diagnose": "tsx src/cli/diagnose.ts",
+    "doctor": "tsx src/cli/doctor.ts",
     "simulate": "tsx src/cli/simulate.ts",
     "start": "tsx src/cli/live.ts",
     "live": "tsx src/cli/live.ts",

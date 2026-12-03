@@ -3,22 +3,19 @@
 // TypeScript, a compiler or npm: the tree contains the compiled bridge, the
 // runtime dependencies (SerialPort prebuilds) and the plugin.
 //
-// This script is executed on the build platform. A Windows package must be
-// built and tested on Windows; a Linux build is not a native Windows validation.
+// A Windows tree must be built and tested on Windows for a native release. The
+// pilot build also supports an explicit cross-build from Linux (`--cross`);
+// such a tree is labelled non-native in BUILD-INFO.json and compiles its
+// named-pipe host with the in-box Windows compiler at install time.
 //
 // Usage:
-//   node scripts/package-portable.mjs --out release [--platform linux|win32] [--no-archive]
+//   node scripts/package-portable.mjs --out release
+//   node scripts/package-portable.mjs --out release --platform win32 --cross
+//   node scripts/package-portable.mjs --out release --no-archive
 
 import { execFileSync } from 'node:child_process';
-import {
-  cpSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,17 +28,29 @@ const valueOf = (flag) => {
 };
 const outRoot = resolve(valueOf('--out') ?? join(repo, 'release'));
 const platform = valueOf('--platform') ?? process.platform;
-if (!['linux', 'win32'].includes(platform) || platform !== process.platform) {
-  throw new Error('Build the portable package on its target operating system.');
-}
+const cross = args.includes('--cross');
 const archive = !args.includes('--no-archive');
+
+if (!['linux', 'win32'].includes(platform)) throw new Error('platform must be linux or win32');
+if (platform !== process.platform) {
+  if (!cross) throw new Error('Build the portable package on its target operating system, or pass --cross explicitly.');
+  if (!(process.platform === 'linux' && platform === 'win32' && process.arch === 'x64')) {
+    throw new Error('The only supported cross-build is Linux x64 -> Windows x64.');
+  }
+}
+const nativeBuild = platform === process.platform;
 const version = JSON.parse(readFileSync(join(repo, 'bridge', 'package.json'), 'utf8')).version;
+const pluginVersion = JSON.parse(readFileSync(join(repo, 'plugin', 'opencode-buddy', 'package.json'), 'utf8')).version;
 const name = `opencode-buddy-${version}-${platform}-${process.arch}`;
 const stage = join(outRoot, name);
 const app = join(stage, 'app');
 
 function run(command, commandArgs, cwd) {
   execFileSync(command, commandArgs, { cwd, stdio: 'inherit' });
+}
+
+function checksum(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
 rmSync(stage, { recursive: true, force: true });
@@ -67,15 +76,7 @@ cpSync(join(repo, 'scripts', 'run-bridge.mjs'), join(app, 'bin', 'opencode-buddy
 cpSync(join(repo, 'scripts', 'lib', 'supervisor.mjs'), join(app, 'bin', 'lib', 'supervisor.mjs'));
 mkdirSync(join(app, 'firmware'), { recursive: true });
 cpSync(join(repo, 'firmware', 'rc1-manifest.json'), join(app, 'firmware', 'rc1-manifest.json'));
-
-console.log('== install runtime dependencies (no dev, no compile at user install) ==');
-const npmArgs = ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'];
-// All arguments are fixed. The package directory is passed as cwd, never as shell code.
-if (platform === 'win32') {
-  run(join(process.env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/c', 'npm.cmd', ...npmArgs], join(app, 'bridge'));
-} else {
-  run('npm', npmArgs, join(app, 'bridge'));
-}
+cpSync(join(repo, 'provisioning', 'pilot-manifest.json'), join(app, 'firmware', 'pilot-manifest.json'));
 
 const launcher = `#!/usr/bin/env node
 // Portable launcher: no TypeScript, no npm, no global install.
@@ -87,48 +88,156 @@ const cli = resolve(here, '..', 'bridge', 'dist', 'cli', 'live.js');
 const child = spawn(process.execPath, [cli, ...process.argv.slice(2)], { stdio: 'inherit' });
 child.on('exit', (code) => process.exit(code ?? 1));
 `;
+const doctor = `#!/usr/bin/env node
+// Read-only installation doctor.
+import { spawn } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const here = dirname(fileURLToPath(import.meta.url));
+const cli = resolve(here, '..', 'bridge', 'dist', 'cli', 'doctor.js');
+const child = spawn(process.execPath, [cli, ...process.argv.slice(2)], { stdio: 'inherit' });
+child.on('exit', (code) => process.exit(code ?? 1));
+`;
 mkdirSync(join(app, 'bin'), { recursive: true });
 writeFileSync(join(app, 'bin', 'opencode-buddy.mjs'), launcher);
+writeFileSync(join(app, 'bin', 'opencode-buddy-doctor.mjs'), doctor);
 
-writeFileSync(
-  join(stage, 'INSTALL.txt'),
-  `OpenCode Buddy ${version} portable ${platform}/${process.arch}\n\n` +
-    '1. Extract the archive.\n' +
-    '2. Run: node install.mjs --prefix <directory> --plugin-project <project> --apply\n' +
-    '   Linux user default: ~/.local/share/opencode-buddy\n' +
-    '   Use --plugin-global only if you intend to modify the OpenCode user configuration.\n' +
-    `3. Start: <prefix>/bin/opencode-buddy${platform === 'win32' ? '.cmd' : ''}\n` +
-    '4. Optional startup: node install.mjs ... --autostart-output <file>\n\n' +
-    'Node.js 22+ is required. SerialPort prebuilds are included; no compiler is needed.\n' +
-    'No firmware is included or flashed; see firmware/rc1-manifest.json.\n',
-);
+console.log('== install runtime dependencies (no dev, no compile at user install) ==');
+const npmArgs = ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'];
+// All arguments are fixed. The package directory is passed as cwd, never as shell code.
+if (process.platform === 'win32') {
+  run(join(process.env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/c', 'npm.cmd', ...npmArgs], join(app, 'bridge'));
+} else {
+  run('npm', npmArgs, join(app, 'bridge'));
+}
 
-// Copy the installer next to app/.
+console.log('== portable installer and platform wrappers ==');
 cpSync(join(repo, 'scripts', 'install-buddy.mjs'), join(stage, 'install.mjs'));
+mkdirSync(join(stage, 'lib'), { recursive: true });
+cpSync(join(repo, 'scripts', 'lib', 'startup.mjs'), join(stage, 'lib', 'startup.mjs'));
+if (platform === 'win32') {
+  mkdirSync(join(stage, 'windows'), { recursive: true });
+  for (const file of ['install.ps1', 'uninstall.ps1', 'rollback.ps1', 'doctor.ps1', 'build-pipe-host.ps1', 'pipe-host.cs', 'README.md']) {
+    cpSync(join(repo, 'installer', 'windows', file), join(stage, 'windows', file));
+  }
+} else {
+  mkdirSync(join(stage, 'linux'), { recursive: true });
+  for (const file of ['install.sh', 'uninstall.sh', 'doctor.sh', 'install-service.sh']) {
+    cpSync(join(repo, 'installer', 'linux', file), join(stage, 'linux', file));
+  }
+}
+
+console.log('== documentation and notices ==');
+mkdirSync(join(stage, 'docs'), { recursive: true });
+for (const file of [
+  'quickstart-en.md',
+  'quickstart-fr.md',
+  'quickstart-de.md',
+  'gesture-card.md',
+  'gesture-card.html',
+  'release-notes-0.3.0.md',
+  'manufacturing-checklist.md',
+  'distribution-gaps.md',
+]) {
+  cpSync(join(repo, 'docs', 'pilot', file), join(stage, 'docs', file));
+}
 cpSync(join(repo, 'LICENSE'), join(stage, 'LICENSE'));
 cpSync(join(repo, 'docs', 'licenses.md'), join(stage, 'THIRD_PARTY_NOTICES.md'));
 cpSync(join(repo, 'docs', 'evidence', 'phase-6-sbom.json'), join(stage, 'sbom.cdx.json'));
-mkdirSync(join(stage, 'windows'), { recursive: true });
-cpSync(join(repo, 'installer', 'windows', 'install.ps1'), join(stage, 'windows', 'install.ps1'));
-cpSync(join(repo, 'installer', 'windows', 'README.md'), join(stage, 'windows', 'README.md'));
+run(process.execPath, [join(repo, 'scripts', 'collect-licenses.mjs'), '--app', app, '--out', join(stage, 'THIRD_PARTY_LICENSES')]);
 
-console.log('== inventory ==');
+const pipeHostIncluded = platform === 'win32' && existsSync(join(app, 'bridge', 'dist', 'ipc', 'pipe-host.exe'));
+writeFileSync(
+  join(stage, 'BUILD-INFO.json'),
+  `${JSON.stringify({
+    schema: 1,
+    version,
+    platform,
+    arch: process.arch,
+    buildHost: `${process.platform}-${process.arch}`,
+    nativeBuild,
+    nativeValidation: false,
+    node: { required: '>=22', bundled: false },
+    pluginVersion,
+    firmware: {
+      included: false,
+      provisionedApplicationSha256: 'e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac',
+      note: 'Firmware is installed from the separate provisioning kit; the host package never flashes.',
+    },
+    pipeHost: platform === 'win32'
+      ? {
+          included: pipeHostIncluded,
+          builtAtInstall: !pipeHostIncluded,
+          reason: pipeHostIncluded
+            ? 'Compiled on the Windows build host and included.'
+            : 'Cross-built package: install.ps1 compiles pipe-host.exe with the in-box .NET Framework compiler.',
+        }
+      : { applicable: false },
+  }, null, 2)}\n`,
+);
+
+writeFileSync(
+  join(stage, 'INSTALL.txt'),
+  `OpenCode Buddy ${version} Pilot Edition — ${platform}/${process.arch}\n` +
+    `Built on ${process.platform}-${process.arch}; native validation: NOT PERFORMED.\n\n` +
+    'Prerequisite: Node.js 22 or newer. It is not bundled.\n' +
+    'Verify the archive SHA-256 before extracting. No firmware is included or flashed.\n' +
+    'No personal token, API key, model, MCP configuration, path or OpenCode data is included.\n\n' +
+    (platform === 'win32'
+      ? 'Windows (PowerShell, user scope, no administrator):\n' +
+        '  powershell -ExecutionPolicy Bypass -File windows\\install.ps1 -PluginProject C:\\path\\to\\project\n' +
+        '  # review the dry-run, then add -Apply\n' +
+        '  # optional: add -AutoStart\n' +
+        '  # default prefix: %LOCALAPPDATA%\\opencode-buddy\n' +
+        'The named-pipe host is compiled on first install with the in-box .NET Framework compiler.\n'
+      : 'Linux (user scope, no sudo):\n' +
+        '  ./linux/install.sh --plugin-project /path/to/project\n' +
+        '  # review the dry-run, then add --apply\n' +
+        '  # optional user service: ./linux/install-service.sh --apply\n' +
+        '  # default prefix: ~/.local/share/opencode-buddy\n') +
+    '\nDoctor: linux/doctor.sh (or windows\\doctor.ps1)\n' +
+    'Uninstall: linux/uninstall.sh --apply (or windows\\uninstall.ps1 -Apply)\n' +
+    'Read docs/quickstart-en.md, quickstart-fr.md or quickstart-de.md.\n',
+);
+
+const sums = [];
+function walk(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) walk(path);
+    else if (entry.name !== 'SHA256SUMS') sums.push(`${checksum(path)}  ${path.slice(stage.length + 1).split('\\').join('/')}`);
+  }
+}
+walk(stage);
+sums.sort();
+writeFileSync(join(stage, 'SHA256SUMS'), `${sums.join('\n')}\n`);
+
 let bytes = 0;
-function count(dir) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
+function count(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
     if (entry.isDirectory()) count(path);
     else bytes += statSync(path).size;
   }
 }
 count(stage);
-console.log(`stage=${stage} bytes=${bytes}`);
+console.log(`stage=${stage} files=${sums.length + 1} bytes=${bytes}`);
 
 if (archive) {
-  const tar = join(outRoot, `${name}.tar.gz`);
-  run('tar', ['-czf', tar, '-C', outRoot, name]);
-  const hash = createHash('sha256').update(readFileSync(tar)).digest('hex');
-  writeFileSync(`${tar}.sha256`, `${hash}  ${basename(tar)}\n`);
-  console.log(`archive=${tar}`);
-  console.log(`sha256=${hash}`);
+  if (platform === 'win32' && process.platform === 'win32') {
+    console.log('archive skipped on native Windows; use installer/windows/build.ps1 (Compress-Archive).');
+  } else {
+    const target = platform === 'win32'
+      ? join(outRoot, `${name}.zip`)
+      : join(outRoot, `${name}.tar.gz`);
+    if (platform === 'win32') {
+      run('zip', ['-qr', target, name], outRoot);
+    } else {
+      run('tar', ['-czf', target, '-C', outRoot, name]);
+    }
+    const hash = checksum(target);
+    writeFileSync(`${target}.sha256`, `${hash}  ${basename(target)}\n`);
+    console.log(`archive=${target}`);
+    console.log(`sha256=${hash}`);
+  }
 }

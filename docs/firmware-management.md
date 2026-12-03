@@ -89,3 +89,25 @@ six dashboards, EN/FR/DE, four gestures, preference persistence, auto-return,
 renderer timing, a one-hour soak and an eight-hour endurance run. Record board
 and image identity, elapsed time, retry counters, dropped frames and observed
 panel behavior per run.
+
+## 9. Pilot blank-board kit (0.3.0)
+
+The pilot kit is the blank-board counterpart of the application-only procedure. It is defined by
+`provisioning/pilot-manifest.json` and assembled by `scripts/build-firmware-kit.mjs`.
+
+| Part | Offset | Size | SHA-256 |
+| --- | --- | --- | --- |
+| Bootloader | `0x0` | 13 200 B | `b800a76c85c19db0bf5e40331d11736feae2c783d70d36f4d2b6fd8bda0ec32e` |
+| Partition table | `0x8000` | 3 072 B | `148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1` |
+| OTA selector | `0xe000` | 8 192 B | `f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0` |
+| Application | `0x10000` | 419 696 B | `e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac` |
+
+The manifest also records the 4 MB partition layout. NVS at `0x9000`, `app1`, SPIFFS and coredump
+are never written. The provisioning CLI requires a board registration, the exact manifest digest,
+the repeated board id and the registered MAC; it verifies the read-back of every part. The default
+is a dry-run. See `provisioning/README.md` for the procedure.
+
+**Status: blocked for handover.** The preserved validated `firmware.bin` embeds Arduino core source
+paths with the build operator's home directory. The host packages are clean. The kit must not be
+handed over or flashed until the Product Owner accepts the closed-pilot risk or authorizes a
+path-clean rebuild and its hardware validation. No flash is authorized by this document.

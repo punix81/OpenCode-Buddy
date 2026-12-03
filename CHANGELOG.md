@@ -4,6 +4,45 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first release.
 
+## [0.3.0] — Pilot Edition (2026-12-03)
+
+### Pilot distribution
+
+- Add the 0.3.0 Pilot Edition host distribution: Linux x64 and Windows x64 portable archives containing
+  the bridge 0.3.0, the unchanged OpenCode plugin 0.1.1, runtime-only dependencies, the installer,
+  documentation, license texts and SBOM.
+- Add a read-only `doctor` CLI to the bridge: Node.js, Buddy configuration, OpenCode CLI, IPC
+  runtime/lock, Espressif USB enumeration and Linux serial permissions. It never opens the port,
+  writes a file or uses the network.
+- Extend the portable installer with an upgrade-retained previous app, `--rollback`, an optional
+  systemd `--user` unit (written by default, enabled only with `--enable-service`), `--diagnose`,
+  cleaner uninstall, and a Node.js 22+ preflight.
+- Add PowerShell install/uninstall/rollback/doctor wrappers. The named-pipe host is compiled on first
+  install with the in-box .NET Framework compiler; the cross-built Windows archive is labelled
+  non-native in `BUILD-INFO.json`.
+- Add the blank-board ESP32-C3 provisioning kit: bootloader `0x0`, partition table `0x8000`, OTA
+  selector `0xe000`, application `0x10000`, a manifest of sizes and SHA-256, and a provisioning CLI
+  with board registration, compatibility/blank checks, a dry-run default, explicit per-board
+  confirmations, write and independent read-back. NVS, app1, SPIFFS and coredump are never written.
+- Reuse the validated multi-session application `e7149e62…` (419 696 B, firmware 0.2.0) byte-for-byte;
+  RC1 `dd7d1d57…` and the Phase 4.1 rollback remain preserved. No firmware source, screen, gesture,
+  protocol or privacy filter changed.
+- Add QUICKSTART in English, French and German, a printable trilingual gesture card, a per-board
+  manufacturing checklist, release notes and a known-gaps document.
+- Add `scripts/build-firmware-kit.mjs`, `scripts/provision-esp32.mjs`, `scripts/collect-licenses.mjs`,
+  `scripts/audit-distribution.mjs`, `scripts/test-pilot-release.mjs` and
+  `scripts/build-pilot-release.mjs`, with host-side tests.
+
+### Known limits
+
+- The preserved validated `firmware.bin` embeds Arduino core source paths containing the build
+  operator's home directory. The Linux/Windows host packages are clean; the provisioning kit is
+  blocked for handover pending a Product Owner decision (accept the closed-pilot risk or authorize a
+  path-clean rebuild and its hardware validation).
+- No enclosure STL/STEP/3MF model exists in the repository; the printable shell is a distribution gap.
+- Windows native validation is pending; the archive was cross-built from Linux.
+- The provisioning kit was not exercised on new hardware; no board was flashed.
+
 ## [Unreleased]
 
 ### Multi-session dashboard and manual focus (2026-11-29)

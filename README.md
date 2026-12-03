@@ -23,6 +23,25 @@ ESP32-C3 over USB.
 > [docs/phase-6-architecture.md](docs/phase-6-architecture.md) and
 > [docs/phase-6-plan.md](docs/phase-6-plan.md).
 
+## Pilot distribution (0.3.0)
+
+The **0.3.0 Pilot Edition** packages the working Buddy for three additional colleagues:
+
+- Linux x64 and Windows x64 portable host archives with installer, doctor, optional user
+  autostart/systemd unit, upgrade, rollback and clean uninstall.
+- A blank-board ESP32-C3 provisioning kit (bootloader, partition table, OTA selector, application,
+  manifest and a safe provisioning CLI) that never touches NVS or a personal full dump.
+- QUICKSTART in English, French and German, a printable trilingual gesture card and a per-board
+  manufacturing checklist.
+
+**Status and limits:** the host packages are clean and were exercised in isolated directories. The
+Windows archive was cross-built from Linux; native Windows validation is pending. The provisioning
+kit is verified and dry-run only, and **no new board was flashed**. The preserved validated firmware
+binary embeds build paths with the operator's home directory; the kit is blocked for handover
+pending a Product Owner decision. No enclosure STL exists. See
+[docs/pilot/](docs/pilot/), [the release notes](docs/pilot/release-notes-0.3.0.md),
+[known gaps](docs/pilot/distribution-gaps.md) and [the Phase 7 report](docs/phase-7-report.md).
+
 ## Why
 
 Developers running long agent sessions switch to the terminal to check progress and to answer
