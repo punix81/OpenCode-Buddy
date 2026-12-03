@@ -2,8 +2,6 @@ import { effectiveStatus, isActiveStatus, isTerminalStatus, statusPriority } fro
 import type { SessionState } from './types.js';
 
 export const DEFAULT_FOCUS_HOLD_MS = 5000;
-export const FOCUS_HOLD_MIN_MS = 1000;
-export const FOCUS_HOLD_MAX_MS = 60000;
 
 export type FocusMode = 'auto' | 'manual';
 

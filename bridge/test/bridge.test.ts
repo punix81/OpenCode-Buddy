@@ -384,7 +384,6 @@ test('buffered duplicate hellos do not trigger repeated snapshots', async () => 
 // emitted. Before the timeout existed, the bridge stayed in `handshaking` for
 // the whole session and never sent a single state frame.
 class SilentTransport implements Transport {
-  private handlers: TransportHandlers = {};
   openCalls = 0;
   closeCalls = 0;
   closed = false;
@@ -407,9 +406,7 @@ class SilentTransport implements Transport {
     return true;
   }
 
-  setHandlers(handlers: TransportHandlers): void {
-    this.handlers = handlers;
-  }
+  setHandlers(_handlers: TransportHandlers): void {}
 }
 
 test('a missing hello times out instead of waiting forever', async () => {

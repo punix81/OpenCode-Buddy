@@ -237,5 +237,3 @@ export type AnyMessage =
   | InteractionMessage
   | ResyncMessage
   | ErrorMessage;
-
-export type MessageType = AnyMessage['type'];

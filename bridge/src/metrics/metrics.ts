@@ -41,18 +41,6 @@ function mergeKnown(
   return Math.max(current, next);
 }
 
-export function tokenSummary(tokens: TokenUsage): TokenSummary {
-  const available = tokens.available;
-  const input = tokens.input;
-  const output = tokens.output;
-  return {
-    input,
-    output,
-    total: input !== null && output !== null ? input + output : null,
-    available,
-  };
-}
-
 // Deduplicates tool calls and keeps cumulative token usage per session. Token
 // usage keeps the maximum cumulative value per session, never a sum of deltas;
 // an unknown counter stays null instead of becoming zero.
