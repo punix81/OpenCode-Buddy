@@ -46,6 +46,9 @@ Tests d'injection d'erreurs ajoutés (`scripts/test/install-robustness.test.mjs`
 La logique est partagée par Linux et Windows (`install.mjs`) ; le test Windows vérifie le même code
 avec `--platform win32`. Ce n'est **pas** une validation native Windows.
 
+QA du dépôt : **PASS** — bridge 201 tests (199 pass, 0 fail), plugin 33/33, scripts 36/36, protocole,
+firmware host et preview.
+
 ## 3. Procédure de rollback documentaire
 
 `docs/audit-multi-session-2026-12-02.md` §9 est corrigé :
