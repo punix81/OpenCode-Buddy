@@ -6,6 +6,11 @@ Commit de préparation : `032cdb8` (`feat: prepare the 0.3.0 pilot distribution`
 Statut : **PRÉPARÉ — NON CLOS.** Aucun flash, aucune publication GitHub, aucun redémarrage du bridge
 LIVE, aucune modification de l'installation 0.2.0 de l'utilisateur.
 
+> **Mise à jour Phase 7.1 (2026-12-03).** Les paquets hôte ont été reconstruits après les corrections
+> de robustesse, la procédure de rollback et le retrait du firmware/kit des paquets. Les empreintes de
+> ce rapport sont historiques ; les empreintes courantes sont dans
+> [`phase-7-1-report.md`](phase-7-1-report.md).
+
 > **Point d'arrêt demandé.** Le kit de provisionnement est prêt et vérifié, mais il est **bloqué pour
 > remise à un collègue** : le firmware validé conservé contient des chemins de compilation incluant le
 > répertoire personnel de l'opérateur. Les paquets hôte Linux/Windows sont propres. La décision
