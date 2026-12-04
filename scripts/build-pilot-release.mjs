@@ -20,7 +20,6 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -43,6 +42,21 @@ const version = JSON.parse(readFileSync(join(repo, 'bridge', 'package.json'), 'u
 if (version !== '0.3.0') {
   console.error(`expected distribution version 0.3.0, found ${version}`);
   process.exit(2);
+}
+
+// A failed generation must never leave an older SHA256SUMS or PASS marker
+// that looks like a current, valid release. Remove every generated index and
+// report up front; a failed run leaves nothing that can be mistaken for
+// approval. The archives themselves are inputs, not claims of validity.
+for (const stale of [
+  'SHA256SUMS',
+  'BUILD-INFO.json',
+  'PILOT-README.md',
+  'audit-distribution.txt',
+  'audit-distribution.json',
+  'DISTRIBUTION-GAPS.md',
+]) {
+  rmSync(join(out, stale), { force: true });
 }
 
 function run(command, argv, options = {}) {
@@ -92,11 +106,24 @@ const docsName = `pilot-docs-${version}`;
 const docsStage = join(out, docsName);
 rmSync(docsStage, { recursive: true, force: true });
 mkdirSync(docsStage, { recursive: true });
-for (const entry of readdirSync(join(repo, 'docs', 'pilot'), { withFileTypes: true })) {
-  cpSync(join(repo, 'docs', 'pilot', entry.name), join(docsStage, entry.name), { recursive: entry.isDirectory() });
+// The public bundle contains only public documentation. Manufacturing and
+// provisioning documents are internal material: they stay in the repository
+// and in the internal kit, clearly marked, and never ship to colleagues.
+const publicDocs = [
+  'quickstart-en.md',
+  'quickstart-fr.md',
+  'quickstart-de.md',
+  'gesture-card.html',
+  'gesture-card.md',
+  'release-notes-0.3.0.md',
+  'release-notes-host.md',
+  'distribution-gaps.md',
+  'windows-native-validation.md',
+];
+for (const file of publicDocs) {
+  cpSync(join(repo, 'docs', 'pilot', file), join(docsStage, file));
 }
 cpSync(join(repo, 'LICENSE'), join(docsStage, 'LICENSE'));
-cpSync(join(repo, 'provisioning', 'pilot-manifest.json'), join(docsStage, 'pilot-manifest.json'));
 const docsTar = join(out, `${docsName}.tar.gz`);
 rmSync(docsTar, { force: true });
 run('tar', ['-czf', docsTar, '-C', out, docsName]);
@@ -131,24 +158,57 @@ writeFileSync(join(out, 'audit-distribution.txt'), `${auditText.trim()}\n`);
 
 console.log('== 7/7 release index and SHA256SUMS ==');
 cpSync(join(repo, 'docs', 'pilot', 'distribution-gaps.md'), join(out, 'DISTRIBUTION-GAPS.md'));
+const provisioningManifest = JSON.parse(readFileSync(join(repo, 'provisioning', 'pilot-manifest.json'), 'utf8'));
+const rc1Manifest = JSON.parse(readFileSync(join(repo, 'firmware', 'rc1-manifest.json'), 'utf8'));
+const pluginVersion = JSON.parse(readFileSync(join(repo, 'plugin', 'opencode-buddy', 'package.json'), 'utf8')).version;
+const firmwareImage = provisioningManifest.image;
+const firmwareShort = `${firmwareImage.sha256.slice(0, 8)}…`;
 const kitRiskAcknowledged = auditText.includes('ACCEPTED-RISK');
 
 const buildInfo = {
-  schema: 1,
+  schema: 2,
   version,
   edition: 'Pilot Edition',
   builtAt: new Date().toISOString(),
   commit,
   dirty,
+  commits: {
+    hostBuild: commit,
+    // Not recorded for the preserved image: deriving it from HEAD would be a
+    // guess, so it is recorded as null instead of copied from the build commit.
+    firmwareSource: null,
+    firmwareSourceNote: 'The preserved firmware image was not rebuilt; the repository does not record the commit that produced it. NOT VERIFIED.',
+  },
+  versions: {
+    distribution: version,
+    bridge: version, // distribution and bridge versions are bumped together
+    plugin: pluginVersion,
+    firmware: provisioningManifest.firmwareVersion,
+    protocol: provisioningManifest.protocolMajor,
+  },
   firmware: {
-    version: '0.2.0',
-    applicationSha256: 'e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac',
-    rc1Preserved: 'dd7d1d5727ae1e36e0a799fe248ea42f66d831593e5f0a5538b2196b287cce63',
+    version: provisioningManifest.firmwareVersion,
+    applicationSha256: firmwareImage.sha256,
+    applicationSize: firmwareImage.size,
+    applicationLabel: firmwareImage.label ?? null,
+    sourceBuild: firmwareImage.sourceBuild ?? null,
+    rc1Preserved: rc1Manifest.sha256,
+    rc1PreservedSize: rc1Manifest.size,
     includedInHostPackages: false,
   },
   platforms: {
-    linux: { archive: `opencode-buddy-${version}-linux-x64.tar.gz`, nativeBuild: true, nativeValidation: false },
-    win32: { archive: `opencode-buddy-${version}-win32-x64.zip`, nativeBuild: false, nativeValidation: false },
+    linux: {
+      archive: `opencode-buddy-${version}-linux-x64.tar.gz`,
+      nativeBuild: true,
+      nativeValidation: false,
+      validation: 'Installer and QA executed on Linux in isolated directories (AUTOMATED). Not hardware-validated.',
+    },
+    win32: {
+      archive: `opencode-buddy-${version}-win32-x64.zip`,
+      nativeBuild: false,
+      nativeValidation: false,
+      validation: 'Never executed on Windows. --platform win32 tests are AUTOMATED/MOCK. Cross-built from Linux.',
+    },
   },
   provisioning: {
     kit: `opencode-buddy-provisioning-kit-${version}.tar.gz`,
@@ -184,9 +244,9 @@ ${kitWarning}Built ${buildInfo.builtAt} from commit ${commit ?? 'unknown'}${dirt
 | \`opencode-buddy-${version}-linux-x64.tar.gz\` | Linux x64 host distribution (install, doctor, systemd user unit, rollback, uninstall) |
 | \`opencode-buddy-${version}-win32-x64.zip\` | Windows x64 host distribution (PowerShell, named pipe, USB detection, autostart, rollback) |
 | \`opencode-buddy-provisioning-kit-${version}.tar.gz\` / \`.zip\` | Blank ESP32-C3 kit: bootloader, partition table, OTA selector, application, manifest, provisioning CLI |
-| \`pilot-docs-${version}.tar.gz\` | Quickstarts EN/FR/DE, printable gesture card, manufacturing checklist, release notes, gaps |
+| \`pilot-docs-${version}.tar.gz\` | Public pilot documentation (quickstarts EN/FR/DE, gesture card, release notes, distribution gaps) |
 | \`SHA256SUMS\` | SHA-256 of the deliverables above and the reports |
-| \`BUILD-INFO.json\` | Commit, versions, native-validation flags and enclosure state |
+| \`BUILD-INFO.json\` | Schema, host build commit, firmware source commitment status, versions, platform validation flags, privacy status |
 | \`audit-distribution.txt\` / \`.json\` | Privacy/backup audit of the staged trees and archives |
 | \`DISTRIBUTION-GAPS.md\` | Known gaps, including the missing enclosure STL |
 
@@ -198,8 +258,8 @@ sha256sum -c SHA256SUMS
 
 ## Status
 
-- Firmware: validated multi-session image \`e7149e62…\` (0.2.0), preserved; no firmware was changed.
-- RC1 \`dd7d1d57…\` remains frozen and is not part of the pilot kit.
+- Firmware: ${firmwareImage.label ?? 'validated image'} \`${firmwareShort}\` (${provisioningManifest.firmwareVersion}), preserved; no firmware was changed.
+- RC1 \`${rc1Manifest.sha256.slice(0, 8)}…\` remains frozen and is not part of the pilot kit.
 - Linux packages were installed, upgraded, rolled back and uninstalled in isolated directories.
 - Windows is an **explicit Linux cross-build**; native Windows validation is pending. The named-pipe
   host is compiled on first install.
@@ -210,9 +270,9 @@ ${kitRiskAcknowledged ? '- **The provisioning kit is blocked pending a privacy d
 
 ## Hardware
 
-The three boards must be provisioned one at a time with explicit approval, then checked with
-\`docs/manufacturing-checklist.md\`. Do not run a VMware USB campaign. Do not flash the development
-unit or overwrite its NVS.
+The three boards must be provisioned one at a time with explicit approval, then checked with the
+per-board manufacturing checklist (internal, kept with the kit; see \`DISTRIBUTION-GAPS.md\`).
+Do not run a VMware USB campaign. Do not flash the development unit or overwrite its NVS.
 `;
 writeFileSync(join(out, 'PILOT-README.md'), readme);
 

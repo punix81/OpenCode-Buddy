@@ -41,6 +41,7 @@ if (platform !== process.platform) {
 const nativeBuild = platform === process.platform;
 const version = JSON.parse(readFileSync(join(repo, 'bridge', 'package.json'), 'utf8')).version;
 const pluginVersion = JSON.parse(readFileSync(join(repo, 'plugin', 'opencode-buddy', 'package.json'), 'utf8')).version;
+const provisioningManifest = JSON.parse(readFileSync(join(repo, 'provisioning', 'pilot-manifest.json'), 'utf8'));
 const name = `opencode-buddy-${version}-${platform}-${process.arch}`;
 const stage = join(outRoot, name);
 const app = join(stage, 'app');
@@ -165,7 +166,7 @@ writeFileSync(
     pluginVersion,
     firmware: {
       included: false,
-      provisionedApplicationSha256: 'e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac',
+      provisionedApplicationSha256: provisioningManifest.image.sha256,
       note: 'The Buddy is already provisioned; this host package never flashes firmware.',
     },
     pipeHost: platform === 'win32'

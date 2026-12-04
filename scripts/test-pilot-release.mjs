@@ -23,6 +23,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const valueOf = (flag) => {
@@ -31,6 +32,7 @@ const valueOf = (flag) => {
 };
 const release = resolve(valueOf('--release') ?? 'release');
 const keep = args.includes('--keep');
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const work = mkdtempSync(join(process.env.BUDDY_TMPDIR ?? tmpdir(), 'buddy-pilot-test-'));
 
 let checks = 0;
@@ -190,7 +192,10 @@ try {
     const kit = extract(kitArchive, join(work, 'kit'));
     const manifest = readJson(join(kit, 'manifest.json'));
     if (manifest.parts.length !== 4) throw new Error('kit manifest does not declare four parts');
-    if (manifest.image.sha256 !== 'e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac') throw new Error('unexpected application image');
+    // The expected application image comes from the repository provisioning
+    // manifest, so the check stays pinned to whatever kit was actually built.
+    const expectedApplication = readJson(join(repo, 'provisioning', 'pilot-manifest.json')).image.sha256;
+    if (manifest.image.sha256 !== expectedApplication) throw new Error('unexpected application image');
     const verify = run(process.execPath, [join(kit, 'provision-esp32.mjs'), '--kit', '.', '--verify-kit'], { cwd: kit });
     if (!verify.includes('Kit is complete')) throw new Error('kit verification failed');
     const plan = run(process.execPath, [join(kit, 'provision-esp32.mjs'), '--kit', '.', '--board-id', 'TEST-PILOT-01', '--dry-run'], { cwd: kit });
