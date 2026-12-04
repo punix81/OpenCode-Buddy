@@ -139,7 +139,6 @@ async function settle(ms = 120): Promise<void> {
 
 // Feed `count` working sessions ses_1..ses_N from one peer.
 async function feedWorking(
-  h: Harness,
   peer: Socket,
   count: number,
   baseAt = 1_000,
@@ -157,7 +156,7 @@ test('64 sessions from a single peer are all admitted with aliases S01..S64', as
   const peer = await h.connect();
   try {
     peer.write(hello(await h.token()));
-    await feedWorking(h, peer, 64);
+    await feedWorking(peer, 64);
 
     const rows = h.registry.list();
     assert.equal(rows.length, MAX_SESSIONS);
@@ -180,7 +179,7 @@ test('the 65th session evicts the oldest terminal row and reuses its alias', asy
   const peer = await h.connect();
   try {
     peer.write(hello(await h.token()));
-    await feedWorking(h, peer, 64);
+    await feedWorking(peer, 64);
     peer.write(frame(succeeded('ses_1', 5_000)));
     await settle();
     peer.write(frame(started('ses_65', 6_000)));
@@ -205,7 +204,7 @@ test('the manually pinned oldest session is never evicted, an unprotected row is
   const peer = await h.connect();
   try {
     peer.write(hello(await h.token()));
-    await feedWorking(h, peer, 64);
+    await feedWorking(peer, 64);
     // Pin ses_1 (the oldest): the first triple tap from AUTO selects the
     // session after the current focus, which is the first row.
     h.registry.nextFocus(2_000);
@@ -232,7 +231,7 @@ test('a pending permission is never evicted, a pending question is not either', 
   const peer = await h.connect();
   try {
     peer.write(hello(await h.token()));
-    await feedWorking(h, peer, 64);
+    await feedWorking(peer, 64);
     peer.write(frame(permissionAsked('ses_1', 3_000)));
     peer.write(frame(questionAsked('ses_2', 3_001)));
     peer.write(frame(succeeded('ses_2', 4_000)));
@@ -260,7 +259,7 @@ test('every session active or protected: the new session is refused, nothing is 
   const peer = await h.connect();
   try {
     peer.write(hello(await h.token()));
-    await feedWorking(h, peer, 64);
+    await feedWorking(peer, 64);
     // Pin ses_1 and give every other row a pending permission: no candidate.
     h.registry.nextFocus(2_000);
     for (let index = 2; index <= 64; ++index) {
@@ -306,7 +305,7 @@ test('competing peers share the 64-alias bound with the same protections', async
   try {
     first.write(hello(await h.token()));
     second.write(hello(await h.token()));
-    await feedWorking(h, first, 63);
+    await feedWorking(first, 63);
     // Peer 2 owns the 64th row.
     second.write(frame(started('ses_from_peer2', 1_650)));
     second.write(frame(working('ses_from_peer2', 1_651)));
