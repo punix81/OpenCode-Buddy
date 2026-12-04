@@ -6,30 +6,59 @@ A physical desktop companion for [OpenCode](https://opencode.ai) v2.
 
 *Promotional illustration.*
 
+## What it is
+
 OpenCode Buddy shows, in real time, what your AI coding agent is doing: thinking, calling tools,
 waiting for a permission, failing, compacting its context, or finishing successfully. It combines an
 animated virtual companion with a compact developer dashboard on a 1.28" round display, driven by an
 ESP32-C3 over USB.
 
-> **Project status (2026-11-27): SOFTWARE ACCEPTED — HARDWARE VALIDATION DEFERRED to
-> Phase 6.** RC1 `dd7d1d57…` is frozen and code-identical to the clean rebuild `f9cc72ee…`; the
-> Phase 4.1 image `2ff67b71…` remains the verified device baseline. The Product Owner stopped USB
-> investigations in the VMware/Ubuntu USB-redirection environment: it is **not** the reference
-> environment for hardware acceptance, and **no root cause is claimed** (VMware is not confirmed as
-> the cause). Cold boots, USB reconnections, soak, endurance and the six-screen hardware matrix move
-> to Phase 6 on native physical Windows/Linux. Phase 6 Checkpoint A (native compatibility and
-> installation) is in progress: Windows Named Pipes
-> and Linux IPC behind one abstraction, deterministic ESP32 discovery, JSONC-safe plugin
-> installation, user configuration, startup definitions, portable packaging and firmware manifest
-> verification. Checkpoints B/C/D (native hardware acceptance) are not authorized. See
-> [docs/phase-5-report.md](docs/phase-5-report.md),
-> [docs/handover-phase5.md](docs/handover-phase5.md),
-> [docs/phase-6-architecture.md](docs/phase-6-architecture.md) and
-> [docs/phase-6-plan.md](docs/phase-6-plan.md).
+It is a display and a request surface. It never approves a permission for you, never sends prompts,
+responses, tool arguments, file contents or paths anywhere, and it has no Wi-Fi, no Bluetooth and no
+telemetry. The device only ever receives normalized state and counters.
 
-## Pilot distribution (0.3.0)
+## Current status (2026-12-04)
 
-The **0.3.0 Pilot Edition** packages the working Buddy for three additional colleagues:
+**Pilot Edition 0.3.0 is prepared, not published.** The host packages (Linux x64, Windows x64) are
+built and were exercised in isolated directories. The blank-board provisioning kit is prepared but
+**blocked for handover** (see [known limits](#known-limits)). No new board has been flashed. Windows
+0.3.0 is **not** validated natively; the archive was cross-built from Linux. Hardware validation on a
+native physical host (cold boots, USB reconnections, soak, endurance, six-screen matrix) remains a
+Phase 6 gate. The device beside this document that the author uses daily runs the validated
+multi-session application; the frozen RC1 `dd7d1d57…` remains preserved and is not used by the pilot.
+
+Read [the Phase 7 report](docs/phase-7-report.md), [the Phase 7.1 report](docs/phase-7-1-report.md),
+[the pilot distribution guide](docs/pilot/), [the release notes](docs/pilot/release-notes-0.3.0.md) and
+[known gaps](docs/pilot/distribution-gaps.md) for the full status, evidence and approval points.
+Remote publication of this repository and its artifacts is handled by the Product Owner.
+
+## At a glance
+
+![Illustration of OpenCode Buddy beside a desktop workstation](docs/images/opencode-buddy-desk.png)
+
+*Illustrative desk setup, not a product photograph or evidence of hardware validation.*
+
+## Main features
+
+- **Seven dashboards** — Buddy, Session, Tokens, Tools, MCP Radar, System and **SESSIONS** (multi-session
+  list with stable `S01`..`S64` aliases, focus row, AUTO/MANUAL mode and a cumulative total).
+- **Twelve companion states** — idle, thinking, generating, working, permission_required,
+  user_input_required, retrying, compacting, success, error, interrupted, offline.
+- **Five gestures** on the single touch pad — short tap, double tap, long press, very long press and
+  triple tap (session cycle, AUTO → MANUAL, emitted only when the bridge sends a `sessions` frame).
+- **Three languages** — every fixed label ships in English, French and German; the language can be
+  overridden without a reboot and is persisted on the device.
+- **Multi-session** — every connected OpenCode client reports sessions to the bridge; the focus
+  policy (priority ladder with an anti-oscillation hold) and the MANUAL pin are deterministic, and a
+  pending permission or question always outranks normal execution.
+- **Privacy by design** — allowlist filtering twice (plugin → bridge, bridge → device), default-deny
+  unknown fields, no prompts or content on the wire, no network service on the device.
+- **Local firmware rendering** — animations and dashboards render on-device; no image frames are
+  transmitted.
+
+## Pilot Edition 0.3.0
+
+The 0.3.0 Pilot Edition packages the working Buddy for a small number of colleagues:
 
 - Linux x64 and Windows x64 portable host archives with installer, doctor, optional user
   autostart/systemd unit, upgrade, rollback and clean uninstall.
@@ -38,40 +67,16 @@ The **0.3.0 Pilot Edition** packages the working Buddy for three additional coll
 - QUICKSTART in English, French and German, a printable trilingual gesture card and a per-board
   manufacturing checklist.
 
-**Status and limits:** the host packages are clean and were exercised in isolated directories. The
-Windows archive was cross-built from Linux; native Windows validation is pending. The provisioning
-kit is verified and dry-run only, and **no new board was flashed**. The preserved validated firmware
-binary embeds build paths with the operator's home directory; the kit is blocked for handover
-pending a Product Owner decision. No enclosure STL exists. See
-[docs/pilot/](docs/pilot/), [the release notes](docs/pilot/release-notes-0.3.0.md),
-[known gaps](docs/pilot/distribution-gaps.md) and [the Phase 7 report](docs/phase-7-report.md).
+Quick starts: [English](docs/pilot/quickstart-en.md) · [Français](docs/pilot/quickstart-fr.md) ·
+[Deutsch](docs/pilot/quickstart-de.md)
 
-## At a glance
+**Read this before installing.** The host packages are local artifacts under `release/`; they are not
+published as GitHub Releases and there is nothing to download from this repository. Windows 0.3.0 is
+cross-built and **not natively validated**. The provisioning kit is internal and **blocked for
+handover** pending a Product Owner decision. No enclosure STL exists. See
+[known gaps](docs/pilot/distribution-gaps.md) and [the release notes](docs/pilot/release-notes-0.3.0.md).
 
-![Illustration of OpenCode Buddy beside a desktop workstation](docs/images/opencode-buddy-desk.png)
-
-*Illustrative desk setup, not a product photograph or evidence of hardware validation.*
-
-## Why
-
-Developers running long agent sessions switch to the terminal to check progress and to answer
-permission prompts. A $10 companion on the desk removes most of that context switching, without
-sending any prompt, response, tool argument or file content anywhere: the device only ever receives
-normalized state and counters.
-
-## Hardware
-
-| Part | Details |
-| --- | --- |
-| MCU | ESP32-C3 Super Mini (RISC-V, native USB) |
-| Display | GC9A01 circular IPS, 1.28", 240 × 240 px, SPI |
-| Input | TTP223 capacitive touch sensor (single pad) |
-| Link | USB-C data cable, USB CDC serial |
-
-Wiring is identical to the pre-existing `Codex-Quota-Mini` reference build and is documented, with
-its source evidence, in [hardware/wiring.md](hardware/wiring.md).
-
-## Quick start from source
+## Starting from source
 
 For the packaged 0.3.0 pilot and its validation limits, start with the
 [pilot distribution guide](docs/pilot/). The commands below are for a source checkout.
@@ -89,6 +94,18 @@ node ../scripts/install-buddy-plugin.mjs   # prints the exact plugin entry
 LIVE mode requires the OpenCode plugin to be configured (see
 [docs/plugin-installation.md](docs/plugin-installation.md)); without it the device stays IDLE/OFFLINE
 and never receives simulated data.
+
+## Hardware
+
+| Part | Details |
+| --- | --- |
+| MCU | ESP32-C3 Super Mini (RISC-V, native USB) |
+| Display | GC9A01 circular IPS, 1.28", 240 × 240 px, SPI |
+| Input | TTP223 capacitive touch sensor (single pad) |
+| Link | USB-C data cable, USB CDC serial |
+
+Wiring is identical to the pre-existing `Codex-Quota-Mini` reference build and is documented, with
+its source evidence, in [hardware/wiring.md](hardware/wiring.md).
 
 ## Architecture
 
@@ -115,55 +132,62 @@ transmitted. See [docs/architecture.md](docs/architecture.md).
 
 | Path | Purpose | Status |
 | --- | --- | --- |
-| `docs/` | Requirements, architecture, audits, reports, Phase 6 plan | Phase 0 → 6 |
+| `docs/` | Requirements, architecture, audits, reports, Phase 6 plan | Phase 0 → 7 |
 | `protocol/` | NDJSON protocol v1 specification, schema, examples, vectors | Ratified |
-| `firmware/` | ESP32-C3 firmware (PlatformIO, Arduino, C++), seven screens, EN/FR/DE | Phase 6 experimental |
-| `bridge/` | TypeScript/Node.js local bridge, mock adapter and simulator CLI | Phase 5 |
-| `plugin/` | OpenCode v2 server plugin | Phase 5 |
+| `firmware/` | ESP32-C3 firmware (PlatformIO, Arduino, C++), seven screens, EN/FR/DE | Experimental multi-session image |
+| `bridge/` | TypeScript/Node.js local bridge, mock adapter and simulator CLI | 0.3.0 |
+| `plugin/` | OpenCode v2 server plugin | 0.1.1 |
 | `simulator/` | Hardware-free device simulator (implemented in `bridge/`) | Phase 2 |
 | `hardware/` | Wiring, bill of materials, enclosure notes | Phase 0 |
-| `scripts/` | Reproducible maintenance scripts | Phase 5 |
-
-## Dashboard and preferences
-
-The six historical screens are Buddy, Session, Tokens, Tools, MCP Radar and System. A seventh
-**SESSIONS** screen lists the OpenCode sessions of every connected client (stable `S01`..`S64`
-aliases), marks the focus and the automatic/manual mode, and shows per-session tokens plus the
-cumulative total of every tracked session. A triple tap on the single button selects the next session
-(AUTO → MANUAL); after the last session the cycle returns to AUTO. The Buddy face carries a discreet
-`2/3 ACTIVE` or `MANUAL FOCUS S02` line. All fixed labels are
-available in English, French and German; the language can be overridden in the local bridge
-configuration without a reboot and is persisted on the device. Tokens are labelled **SESSION TOTAL**
-and never presented as context occupancy (`CTX --`). The MCP radar shows at most eight details while
-keeping the complete online/total counts. See [dashboard metrics](docs/dashboard-metrics.md),
-[localization](docs/localization.md) and [device preferences](docs/device-preferences.md).
+| `scripts/` | Reproducible maintenance, install, packaging and audit scripts | Phase 5 → 7 |
+| `provisioning/` | Internal provisioning manifest (kit blocked for handover) | Internal |
+| `release/` | Local release artifacts — **not** published as GitHub Releases | Local only |
 
 ## Documentation
 
-- [Requirements](docs/requirements.md)
-- [Architecture and decisions](docs/architecture.md)
-- [UI and interaction design](docs/ui-design.md)
-- [Dashboard metrics](docs/dashboard-metrics.md)
+- [Requirements](docs/requirements.md) · [Architecture and decisions](docs/architecture.md) ·
+  [UI and interaction design](docs/ui-design.md) · [Dashboard metrics](docs/dashboard-metrics.md)
 - [Multi-session design](docs/design/multi-session-dashboard.md) ·
-  [Multi-session implementation](docs/multi-session-implementation.md)
-- [Localization](docs/localization.md)
-- [Device preferences](docs/device-preferences.md)
-- [Security and privacy](docs/security.md)
-- [Hardware audit](docs/hardware-audit.md)
-- [OpenCode v2 API audit](docs/opencode-api-audit.md)
-- [Protocol v1 (ratified)](protocol/protocol-v1.md) · [Ratification review](protocol/ratification-v1.md)
-- [Bridge guide](bridge/README.md) · [Simulator guide](simulator/README.md)
-- [Roadmap](docs/roadmap.md)
-- [Installation](docs/installation.md) · [Troubleshooting](docs/troubleshooting.md)
-- [Phase 0 report](docs/phase-0-report.md) · [Phase 1 report](docs/phase-1-report.md) ·
-  [Phase 2 report](docs/phase-2-report.md) · [Phase 3.1 report](docs/phase-3-1-report.md) ·
-  [Phase 4 plan](docs/phase-4-plan.md) · [Phase 4 report](docs/phase-4-report.md)
-- [Phase 5 report](docs/phase-5-report.md) · [Phase 5 handover](docs/handover-phase5.md) ·
-  [Phase 5 USB diagnostics](docs/evidence/phase-5-usb-diagnostics.md) ·
-  [Preserved artifacts](docs/evidence/phase-5-artifacts.md)
-- [Phase 6 architecture](docs/phase-6-architecture.md) · [Phase 6 plan](docs/phase-6-plan.md) ·
-  [Configuration](docs/configuration.md) ·
+  [Multi-session implementation](docs/multi-session-implementation.md) ·
+  [Multi-session audit](docs/audit-multi-session-2026-12-02.md)
+- [Localization](docs/localization.md) · [Device preferences](docs/device-preferences.md) ·
+  [Security and privacy](docs/security.md) · [Hardware audit](docs/hardware-audit.md) ·
+  [OpenCode v2 API audit](docs/opencode-api-audit.md)
+- [Protocol v1 (ratified)](protocol/protocol-v1.md) ·
+  [Ratification review](protocol/ratification-v1.md)
+- [Bridge guide](bridge/README.md) · [Simulator guide](simulator/README.md) ·
+  [Roadmap](docs/roadmap.md) · [Installation](docs/installation.md) ·
+  [Configuration](docs/configuration.md) · [Troubleshooting](docs/troubleshooting.md) ·
   [Firmware management](docs/firmware-management.md)
+- [Pilot distribution guide](docs/pilot/) · [Quick start EN](docs/pilot/quickstart-en.md) ·
+  [Quick start FR](docs/pilot/quickstart-fr.md) · [Quick start DE](docs/pilot/quickstart-de.md) ·
+  [Release notes 0.3.0](docs/pilot/release-notes-0.3.0.md) ·
+  [Known distribution gaps](docs/pilot/distribution-gaps.md)
+- [Phase 5 report](docs/phase-5-report.md) · [Phase 5 handover](docs/handover-phase5.md) ·
+  [Phase 6 architecture](docs/phase-6-architecture.md) · [Phase 6 plan](docs/phase-6-plan.md) ·
+  [Phase 6 report](docs/phase-6-report.md) · [Phase 7 report](docs/phase-7-report.md) ·
+  [Phase 7.1 report](docs/phase-7-1-report.md)
+- Historical phase reports remain in [docs/](docs/) (Phase 0 → 6); evidence is preserved verbatim.
+
+## Known limits
+
+- **Windows native validation is pending.** The 0.3.0 Windows archive was cross-built from Linux;
+  named-pipe, COM discovery, plugin install, autostart and rollback must be recorded on a native
+  Windows host before Windows support is claimed.
+- **Provisioning has not been exercised on new hardware.** No new board has been flashed; each flash
+  requires explicit per-board approval. The internal provisioning kit is **blocked for handover**
+  because the validated firmware binary embeds build paths containing the operator's home directory
+  (see [firmware privacy](docs/pilot/firmware-privacy.md)).
+- **No enclosure STL/STEP/3MF exists.** `hardware/enclosure/` contains only a README; there is no
+  printable model to distribute.
+- **USB hardware acceptance is open.** Cold boots, USB reconnections, soak, endurance and the
+  six-screen panel measurements remain Phase 6 gates on a native physical host. The USB
+  handshake/RX behaviour is **not** declared resolved; the VMware environment is not the reference.
+- **Unsigned archives.** SmartScreen/Defender warnings must be documented, never bypassed.
+- **Historical evidence is preserved**, including the original Phase 4 failure report and the
+  Phase 5 artefacts; nothing has been deleted or rewritten.
+- The local `release/` directory contains build artifacts; it is not a GitHub Release and the
+  artifacts are not offered for download here.
 
 ## Contributing
 
