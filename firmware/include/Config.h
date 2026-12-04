@@ -41,7 +41,7 @@ constexpr uint32_t kTextRefreshMs = 1000;
 
 // Protocol line bound — protocol/protocol-v1.md §2.
 constexpr size_t kSerialLineMax = 2048;
-constexpr char kFirmwareVersion[] = "0.2.0";
+constexpr char kFirmwareVersion[] = "0.2.1";
 constexpr uint8_t kProtocolMajor = 1;
 constexpr uint32_t kHeartbeatMs = 2000;
 constexpr uint32_t kLinkTimeoutMs = 6000;

@@ -61,7 +61,7 @@ vectors as the TypeScript side.
 - USB link, bridge link and OpenCode state are separate. The device derives USB locally, the bridge
   reports its own link and OpenCode availability, and `unknown` is never rendered as `0`.
 - `connection.usb` and `versions.fw` never come from the bridge.
-- The firmware version is `0.2.0`; the protocol major is `1`.
+- The firmware version is `0.2.1`; the protocol major is `1`.
 
 ## Rendering strategy
 

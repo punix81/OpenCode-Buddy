@@ -92,7 +92,7 @@ class ProtocolParser {
   uint32_t lastRxMs_ = 0;
   uint32_t boot_ = 0;
   uint32_t framingResyncs_ = 0;
-  char firmware_[16] = "0.2.0";
+  char firmware_[16] = "0.2.1";
 
   bool ackPending_ = false;
   uint32_t ackValue_ = 0;
