@@ -163,6 +163,15 @@ function run(command, commandArgs, cwd = here) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// Like run(), but throws instead of exiting. Used after an app swap so a
+// failed sub-step can be reported and the installation state recorded, never
+// left half-configured with an exit that nobody handles.
+function runStrict(command, commandArgs, cwd = here) {
+  const result = spawnSync(command, commandArgs, { cwd, stdio: 'inherit' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} exited with status ${result.status ?? 1}`);
+}
+
 function nodeBin() {
   return process.execPath;
 }
@@ -239,9 +248,12 @@ function writeLaunchers() {
 
 // Test-only fault injection. When both variables are absent the installer
 // behaves exactly as in production. They are set only by
-// scripts/test/install-robustness.test.mjs.
+// scripts/test/install-robustness.test.mjs. BUDDY_INSTALL_TEST_FAULT accepts a
+// single fault or a comma-separated list so a restore path can be exercised
+// after an injected failure.
 function failpoint(name) {
-  if (process.env.BUDDY_INSTALL_TEST === '1' && process.env.BUDDY_INSTALL_TEST_FAULT === name) {
+  const faults = (process.env.BUDDY_INSTALL_TEST_FAULT ?? '').split(',').map((value) => value.trim());
+  if (process.env.BUDDY_INSTALL_TEST === '1' && faults.includes(name)) {
     throw new Error(`injected installer fault: ${name}`);
   }
 }
@@ -325,6 +337,36 @@ function replaceApp() {
         installedAt: installed?.installedAt ?? null,
       }
     : null;
+}
+
+// Merges the files a rollback stash holds back into the target directory.
+// Nothing is overwritten: entries that collide with an existing path stay in
+// the stash. Returns the stash path when anything could not be merged, or null
+// when the stash is empty and was removed.
+function mergeStash(stash, target) {
+  try {
+    for (const entry of readdirSync(stash)) {
+      const from = join(stash, entry);
+      const to = join(target, entry);
+      if (existsSync(to)) continue; // never overwrite
+      try {
+        renameSync(from, to);
+      } catch {
+        // Keep the entry in the stash rather than losing or overwriting it.
+      }
+    }
+  } catch {
+    return stash;
+  }
+  try {
+    if (readdirSync(stash).length === 0) {
+      rmdirSync(stash);
+      return null;
+    }
+    return stash;
+  } catch {
+    return stash;
+  }
 }
 
 function writeManifest({ previous, systemd, startup }) {
@@ -457,25 +499,121 @@ if (rollback) {
   const currentVersion = installed.version ?? readAppVersion(app);
   const work = mkdtempSync(join(prefix, '.rollback-'));
   const current = join(work, 'current');
+  const previousOld = join(work, 'previous-old');
   let movedCurrent = false;
+  let previousMoved = false;
+  let previousDirStashed = false;
+  let newPreviousInstalled = false;
+  let keepStaging = false;
+  let swapped = false;
+  let restored = false;
   try {
+    failpoint('rollback-stash-current');
     if (existsSync(app)) {
       renameSync(app, current);
       movedCurrent = true;
     }
+    failpoint('rollback-restore-previous');
     renameSync(previous.path, app);
-    rmSync(previousDir, { recursive: true, force: true });
+    previousMoved = true;
+    // Never delete the previous directory: stash it. It is normally empty at
+    // this point (the previous app moved out), but anything it contains must
+    // survive every failure path.
+    if (existsSync(previousDir)) {
+      if (readdirSync(previousDir).length === 0) {
+        rmdirSync(previousDir);
+      } else {
+        renameSync(previousDir, previousOld);
+        previousDirStashed = true;
+      }
+    }
     mkdirSync(previousDir, { recursive: true });
-    if (movedCurrent) renameSync(current, previousApp);
+    failpoint('rollback-prepare-previous');
+    if (movedCurrent) {
+      renameSync(current, previousApp);
+      newPreviousInstalled = true;
+      failpoint('rollback-install-previous');
+    }
+    failpoint('rollback-manifest');
     writeManifest({ previous: { version: currentVersion, path: previousApp, installedAt: installed.installedAt ?? null } });
+    swapped = true;
     console.log(`rolled back to ${readAppVersion(app) ?? previousVersion}`);
     console.log(`previous target is now ${currentVersion}`);
     console.log('The plugin entry, startup definition, unit and settings were not changed.');
+    if (previousDirStashed) {
+      // Anything the stash held must survive the swap: move what fits back
+      // into the previous directory, never overwriting, and keep the rest in
+      // the staging directory with a pointer.
+      const recovery = mergeStash(previousOld, previousDir);
+      if (recovery !== null) {
+        keepStaging = true;
+        console.warn(`the previous directory contained unexpected files; they are preserved at ${recovery}`);
+      } else {
+        previousDirStashed = false;
+      }
+    }
   } catch (error) {
-    if (!existsSync(app) && movedCurrent && existsSync(current)) renameSync(current, app);
+    // Undo the swap in reverse order, best effort. Never delete anything.
+    if (newPreviousInstalled && existsSync(previousApp) && !existsSync(current)) {
+      try {
+        failpoint('rollback-undo-previous');
+        renameSync(previousApp, current);
+        newPreviousInstalled = false;
+      } catch (restoreError) {
+        error.message += `; the current app remains at ${previousApp}: ${restoreError.message}`;
+      }
+    }
+    if (previousDirStashed) {
+      try {
+        failpoint('rollback-undo-stash');
+        if (existsSync(previousDir)) {
+          if (readdirSync(previousDir).length === 0) {
+            rmdirSync(previousDir);
+          } else {
+            throw new Error('the stashed previous directory is not empty');
+          }
+        }
+        renameSync(previousOld, previousDir);
+        previousDirStashed = false;
+      } catch (restoreError) {
+        error.message += `; the previous rollback target shell remains at ${previousOld}: ${restoreError.message}`;
+      }
+    }
+    if (previousMoved && existsSync(app) && !existsSync(previous.path)) {
+      try {
+        failpoint('rollback-undo-restore');
+        renameSync(app, previous.path);
+        previousMoved = false;
+      } catch (restoreError) {
+        error.message += `; the previous app remains at ${app}: ${restoreError.message}`;
+      }
+    }
+    if (movedCurrent && existsSync(current) && !existsSync(app)) {
+      try {
+        failpoint('rollback-undo-current');
+        renameSync(current, app);
+        movedCurrent = false;
+      } catch (restoreError) {
+        error.message += `; the current app remains at ${current}: ${restoreError.message}`;
+      }
+    }
+    restored = !newPreviousInstalled && !previousDirStashed && !previousMoved && !movedCurrent;
+    if (!restored) {
+      error.message += `; recovery staging kept at ${work}`;
+    }
     throw error;
   } finally {
-    if (existsSync(app)) rmSync(work, { recursive: true, force: true });
+    if (!keepStaging && (swapped || restored)) {
+      try {
+        rmSync(work, { recursive: true, force: true });
+      } catch (error) {
+        // The rollback completed; a leftover staging directory is not a
+        // reason to fail it. It is named and safe to remove manually.
+        console.warn(`the rollback completed but the staging directory could not be removed: ${error.message}`);
+      }
+    } else {
+      console.error(`the staging directory is kept for manual recovery: ${work}`);
+    }
   }
   process.exit(0);
 }
@@ -509,16 +647,66 @@ if (!apply) {
 
 const startupPath = startupTarget(installed?.startup);
 const previous = replaceApp();
-const launcher = writeLaunchers();
+
+// The app may already be upgraded at this point. Every post-step is guarded so
+// a failure is never silent and never destroys a version: both the new app
+// (already installed) and the previous app (in previous/) survive, and the
+// manifest is repaired to describe reality so recovery stays possible.
+const postFailures = [];
+const noteFailure = (label, error) => {
+  postFailures.push(`${label}: ${error.message}`);
+};
+
+let launcher = null;
+try {
+  failpoint('write-launchers');
+  launcher = writeLaunchers();
+} catch (error) {
+  noteFailure('launchers', error);
+}
 let systemd = installed?.systemd;
-if (systemdUser) systemd = installSystemdUnit();
+if (systemdUser) {
+  try {
+    failpoint('install-systemd');
+    systemd = installSystemdUnit();
+  } catch (error) {
+    noteFailure('systemd unit', error);
+  }
+}
 
 let startup = installed?.startup;
 if (startupPath !== undefined) {
-  run(nodeBin(), [join(appDir, 'scripts', 'autostart.mjs'), '--platform', platform, '--app-dir', prefix, '--output', startupPath, '--apply']);
-  startup = { path: startupPath, sha256: checksum(startupPath) };
+  try {
+    failpoint('startup-definition');
+    runStrict(nodeBin(), [join(appDir, 'scripts', 'autostart.mjs'), '--platform', platform, '--app-dir', prefix, '--output', startupPath, '--apply']);
+    startup = { path: startupPath, sha256: checksum(startupPath) };
+  } catch (error) {
+    noteFailure('startup definition', error);
+  }
 }
-writeManifest({ previous, systemd, startup });
+
+let manifestWritten = false;
+try {
+  failpoint('install-manifest');
+  writeManifest({ previous, systemd, startup });
+  manifestWritten = true;
+} catch (error) {
+  noteFailure('install manifest', error);
+}
+
+if (postFailures.length > 0) {
+  console.error(`FAIL the app was upgraded to ${readAppVersion(app) ?? 'unknown'} but ${postFailures.join('; ')}`);
+  if (previous === null) {
+    console.error('this was a fresh install; the app is present but not fully configured.');
+  } else {
+    console.error(`the app is upgraded and the previous app (${previous.version ?? 'unknown'}) is preserved at ${previous.path}; both versions are intact.`);
+  }
+  if (!manifestWritten) {
+    console.error('the install manifest still describes the previous state; --rollback may refuse and the manifest may need manual repair.');
+  }
+  console.error('Fix the cause and re-run the installer; no version was deleted.');
+  process.exit(1);
+}
 console.log(`installed ${prefix} (${readAppVersion(app) ?? 'unknown'})`);
 console.log(`launcher ${launcher}`);
 if (systemdUser) console.log(`systemd unit ${unitPath}${enableService ? '' : ' (written, not enabled)'}`);
