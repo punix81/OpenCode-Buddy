@@ -10,11 +10,13 @@
 // without it. A configuration error or an unsupported Node version is a failure.
 
 import { accessSync, constants, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { platform as nodePlatform, release } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 import { ConfigError, defaultConfigFile, loadConfig, type BridgeConfig } from '../config.js';
-import { DeviceDiscovery } from '../device/discovery.js';
+import { DeviceDiscovery, type DeviceCandidate } from '../device/discovery.js';
+import { describeCandidates, resolvePermissionPorts } from './doctor-device.js';
 import { pidIsAlive, readLockOwner } from '../ipc/lock.js';
 import { ipcPaths } from '../ipc/paths.js';
 
@@ -58,23 +60,28 @@ function checkNode(): Check {
   return { name: 'node', status: 'ok', detail: `${process.version} on ${nodePlatform()} ${release()}` };
 }
 
+function homeMask(path: string): string {
+  const home = process.env.HOME ?? '';
+  return home !== '' && path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+}
+
 function checkConfig(file: string | undefined): { check: Check; config?: BridgeConfig } {
   try {
     const config = loadConfig(file);
     const source = file ?? defaultConfigFile();
     const summary = [
-      `source=${config.source}`,
+      `source=${homeMask(source)}`,
       `autoDetect=${config.autoDetect}`,
       `port=${config.port ?? 'auto'}`,
-      `deviceSerial=${config.deviceSerial ?? 'auto'}`,
+      `deviceSerial=${config.deviceSerial ? 'set' : 'auto'}`,
       `language=${config.language ?? 'device'}`,
       `quietMode=${config.quietMode === null ? 'device' : config.quietMode}`,
       `diagnostics=${config.diagnostics}`,
     ];
-    return { check: { name: 'config', status: 'ok', detail: `${source} ${summary.join(' ')}` }, config };
+    return { check: { name: 'config', status: 'ok', detail: `${homeMask(source)} ${summary.join(' ')}` }, config };
   } catch (error) {
     const message = error instanceof ConfigError ? error.message : (error as Error).message;
-    return { check: { name: 'config', status: 'fail', detail: `${file ?? defaultConfigFile()}: ${message}` } };
+    return { check: { name: 'config', status: 'fail', detail: `${homeMask(file ?? defaultConfigFile())}: ${message}` } };
   }
 }
 
@@ -111,48 +118,83 @@ function checkIpc(): Check {
   return { name: 'ipc', status: 'ok', detail: `${paths.dir}${mode}; no live bridge lock` };
 }
 
-async function checkDevice(): Promise<Check> {
-  try {
-    const candidates = await new DeviceDiscovery().list();
-    if (candidates.length === 0) {
-      return { name: 'device', status: 'warn', detail: 'no Espressif 303a:1001 device found; check the USB data cable and the board power' };
-    }
-    const detail = candidates.map((candidate) => `${candidate.serialNumber ?? 'no-serial'} @ ${candidate.path}`).join(', ');
-    return { name: 'device', status: 'ok', detail };
-  } catch (error) {
-    return { name: 'device', status: 'warn', detail: `serial enumeration failed: ${(error as Error).message}` };
+function checkDevice(
+  candidates: readonly DeviceCandidate[] | null,
+  config: BridgeConfig | undefined,
+  enumerationError: Error | undefined,
+): Check {
+  if (enumerationError !== undefined) {
+    return { name: 'device', status: 'warn', detail: `serial enumeration failed: ${enumerationError.message}` };
   }
+  const list = candidates ?? [];
+  if (list.length === 0) {
+    return { name: 'device', status: 'warn', detail: 'no Espressif 303a:1001 device found; check the USB data cable and the board power' };
+  }
+  // Serials are never printed: diagnostics are meant to be shared.
+  return { name: 'device', status: 'ok', detail: describeCandidates(list, config) };
 }
 
-function checkUsbPermissions(): Check {
+function checkUsbPermissions(
+  config: BridgeConfig | undefined,
+  candidates: readonly DeviceCandidate[] | null,
+  enumerationError: Error | undefined,
+): Check {
   if (nodePlatform() !== 'linux') {
     return { name: 'usb-permissions', status: 'ok', detail: 'not applicable on this platform' };
   }
-  const port = '/dev/ttyACM0';
-  try {
-    accessSync(port, constants.R_OK | constants.W_OK);
-    return { name: 'usb-permissions', status: 'ok', detail: `${port} is readable and writable` };
-  } catch {
-    let groups: number[] = [];
-    if (typeof process.getgroups === 'function') groups = process.getgroups();
-    let gid = -1;
-    try {
-      gid = statSync(port).gid;
-    } catch {
-      return { name: 'usb-permissions', status: 'warn', detail: '/dev/ttyACM0 is absent; if the board is connected, check lsusb and the cable' };
-    }
-    if (typeof process.getuid === 'function' && process.getuid() === 0) {
-      return { name: 'usb-permissions', status: 'ok', detail: 'running as root' };
-    }
-    const inGroup = groups.includes(gid);
-    return {
-      name: 'usb-permissions',
-      status: 'warn',
-      detail: inGroup
-        ? '/dev/ttyACM0 exists but is not accessible; check its permissions'
-        : 'the user is probably not in the serial group; run: sudo usermod -aG dialout $USER, then log out and back in',
-    };
+  if (enumerationError !== undefined) {
+    return { name: 'usb-permissions', status: 'warn', detail: `serial enumeration failed: ${enumerationError.message}` };
   }
+  const list = candidates ?? [];
+  const resolved = resolvePermissionPorts(
+    config === undefined ? undefined : { port: config.port, deviceSerial: config.deviceSerial },
+    list,
+  );
+  if (resolved.selection === 'configured-serial-no-match') {
+    return { name: 'usb-permissions', status: 'warn', detail: 'no device with the configured serial was found (the serial is not printed); check the cable and the deviceSerial value' };
+  }
+  if (resolved.ports.length === 0) {
+    return { name: 'usb-permissions', status: 'warn', detail: 'no device to check; if the board is connected, check lsusb and the cable' };
+  }
+  const accessible: string[] = [];
+  const denied: string[] = [];
+  const missing: string[] = [];
+  for (const port of resolved.ports) {
+    if (!existsSync(port)) {
+      missing.push(port);
+      continue;
+    }
+    try {
+      accessSync(port, constants.R_OK | constants.W_OK);
+      accessible.push(port);
+    } catch {
+      denied.push(port);
+    }
+  }
+  if (denied.length === 0 && missing.length === 0) {
+    return { name: 'usb-permissions', status: 'ok', detail: `${accessible.length}/${resolved.ports.length} port(s) readable and writable (${resolved.selection})` };
+  }
+  const detail: string[] = [];
+  if (accessible.length > 0) detail.push(`${accessible.length} ok`);
+  if (missing.length > 0) detail.push(`absent: ${missing.join(', ')}`);
+  if (denied.length > 0) {
+    let inGroup = false;
+    if (typeof process.getuid === 'function' && process.getuid() === 0) {
+      inGroup = true;
+    } else {
+      try {
+        const gid = statSync(denied[0]!).gid;
+        const groups = typeof process.getgroups === 'function' ? process.getgroups() : [];
+        inGroup = groups.includes(gid);
+      } catch {
+        inGroup = false;
+      }
+    }
+    detail.push(inGroup
+      ? `${denied.length} not accessible despite group membership; check the device node permissions (udev)`
+      : `${denied.length} not accessible: add the user to the serial group (e.g. dialout), then log out and back in`);
+  }
+  return { name: 'usb-permissions', status: 'warn', detail: `${detail.join('; ')} (${resolved.selection})` };
 }
 
 function report(checks: Check[], json: boolean): void {
@@ -174,12 +216,21 @@ function report(checks: Check[], json: boolean): void {
 
 const options = parseOptions(process.argv.slice(2));
 const configResult = checkConfig(options.config);
+// Enumerate the Espressif devices once (read-only) and share the result with
+// both device checks. Enumeration never opens a port.
+let deviceCandidates: DeviceCandidate[] | null = null;
+let deviceEnumerationError: Error | undefined;
+try {
+  deviceCandidates = await new DeviceDiscovery().list();
+} catch (error) {
+  deviceEnumerationError = error as Error;
+}
 const checks: Check[] = [
   checkNode(),
   configResult.check,
   checkOpenCode(),
   checkIpc(),
-  await checkDevice(),
-  checkUsbPermissions(),
+  checkDevice(deviceCandidates, configResult.config, deviceEnumerationError),
+  checkUsbPermissions(configResult.config, deviceCandidates, deviceEnumerationError),
 ];
 report(checks, options.json);
