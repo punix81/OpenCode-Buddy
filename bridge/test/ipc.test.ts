@@ -14,6 +14,7 @@ import { IpcServer } from '../src/ipc/server.js';
 import { pipeHostPath } from '../src/ipc/windows-pipe.js';
 import { assertNoOtherBridge } from '../src/ipc/lock.js';
 import { LiveSource } from '../src/live/source.js';
+import { SessionRegistry } from '../src/state/registry.js';
 import { NullLogger } from '../src/logger.js';
 import type { NormalizedEvent } from '../src/state/types.js';
 
@@ -448,8 +449,25 @@ test('a finished session is evicted before a running one at the per-peer cap', a
   const dir = await tempDir();
   const paths = ipcPaths({ OPENCODE_BUDDY_RUNTIME_DIR: dir });
   const events: NormalizedEvent[] = [];
+  // A real registry backs the fake bridge, wired exactly like Bridge does:
+  // registry evictions and saturation refusals are forwarded to the source.
+  const evicted: string[] = [];
+  const saturated: string[] = [];
+  const registry = new SessionRegistry(5000, {
+    onEvict: (id) => {
+      evicted.push(id);
+      (bridge as unknown as { onSessionEvicted?: (sessionId: string) => void }).onSessionEvicted?.(id);
+    },
+    onSaturated: (id) => {
+      saturated.push(id);
+      (bridge as unknown as { onSessionSaturated?: (sessionId: string) => void }).onSessionSaturated?.(id);
+    },
+  });
   const bridge = {
-    ingest: (event: NormalizedEvent) => events.push(event),
+    ingest: (event: NormalizedEvent) => {
+      events.push(event);
+      registry.apply(event);
+    },
     setOpenCodeVersion: () => undefined,
     setClients: () => undefined,
   } as unknown as Bridge;
@@ -476,7 +494,16 @@ test('a finished session is evicted before a running one at the per-peer cap', a
     const closedSessions = events
       .filter((event) => event.kind === 'session.closed')
       .map((event) => (event as { sessionId: string }).sessionId);
-    assert.deepEqual(closedSessions, ['ses_0']);
+    // Admission is the registry's decision: it evicts the finished session at
+    // insertion time. The source never closes a row on its own, and it must
+    // have stopped claiming ownership of the evicted session.
+    assert.deepEqual(closedSessions, []);
+    assert.deepEqual(evicted, ['ses_0']);
+    assert.deepEqual(saturated, []);
+    assert.ok(!registry.list().some((row) => row.id === 'ses_0'));
+    const admitted = registry.list().find((row) => row.id === 'ses_64');
+    assert.ok(admitted !== undefined);
+    assert.equal(admitted.alias, 'S01', 'the freed alias is reused');
   } finally {
     peer.destroy();
     await live.stop();

@@ -160,6 +160,10 @@ export class Bridge {
   onStatus?: (status: BridgeStatus) => void;
   // Ownership sync: the source forgets a session the registry evicted or pruned.
   onSessionEvicted?: (sessionId: string) => void;
+  // The registry refused insertion of a new session (64 aliases in use and
+  // every remaining row is indispensable). The caller learns which session was
+  // refused so it can drop its ownership tracking.
+  onSessionSaturated?: (sessionId: string) => void;
 
   constructor(private readonly options: BridgeOptions) {
     this.transport = options.transport;
@@ -170,9 +174,12 @@ export class Bridge {
     this.linkSettleMs = Math.max(0, options.linkSettleMs ?? 0);
     this.registry = new SessionRegistry(options.config.focusHoldMs, {
       onEvict: (sessionId) => this.onSessionEvicted?.(sessionId),
-      onSaturated: () => this.options.logger.warn(
-        'session registry saturated: 64 aliases in use, new session dropped',
-      ),
+      onSaturated: (sessionId: string) => {
+        this.options.logger.warn(
+          'session registry saturated: 64 aliases in use, new session dropped',
+        );
+        this.onSessionSaturated?.(sessionId);
+      },
     });
   }
 

@@ -13,8 +13,10 @@ import type { NormalizedEvent } from '../state/types.js';
 // mean that OpenCode location is gone even if the socket was never closed.
 export const LIVE_STALE_MS = 15_000;
 export const LIVE_WATCHDOG_MS = 5_000;
-// The snapshot restores at most 20 sessions per peer; this cap is a hard bound
-// for a misbehaving peer, not for normal use.
+// The snapshot restores at most 20 sessions per peer; this cap documents the
+// per-peer ownership invariant (AGENTS.md §11.4). It is enforced by the
+// registry's shared MAX_SESSIONS bound (64 aliases), which protects the manual
+// pin and pending interactions (F04). The source never evicts on its own.
 export const MAX_SESSIONS_PER_PEER = 64;
 // A plugin timestamp further in the future than this is clamped before ordering.
 // Past timestamps stay untouched: a reconnect snapshot legitimately replays the
@@ -60,6 +62,13 @@ interface PeerState {
 // One plugin instance exists per OpenCode location, so several peers are normal.
 // A session belongs to exactly one peer: when that peer disappears (or its event
 // source fails), only its own sessions are invalidated, never another project's.
+//
+// Session admission is owned by the registry alone: it applies the shared
+// eviction order (detached, terminal, oldest inactive) and never evicts the
+// manual selection or a row with a pending interaction (F04). The source only
+// tracks ownership and stays in sync when the registry evicts a row
+// (onSessionEvicted) or refuses insertion (onSessionSaturated); it never
+// selects a victim itself.
 export class LiveSource {
   private readonly paths: IpcPaths;
   private readonly server: IpcServer;
@@ -83,13 +92,17 @@ export class LiveSource {
     this.watchdogMs = options.watchdogMs ?? LIVE_WATCHDOG_MS;
     this.terminalTtlMs = options.terminalTtlMs ?? defaultTerminalTtlMs;
     this.paths = options.paths ?? ipcPaths();
-    // The registry owns the 64-alias bound; when it evicts a row, the source
-    // must stop claiming ownership so a late event cannot resurrect a ghost.
+    // The registry owns admission: when it evicts a row, the source must stop
+    // claiming ownership so a late event cannot resurrect a ghost.
     this.options.bridge.onSessionEvicted = (sessionId) => {
-      this.cancelPendingDetach(sessionId);
-      const peer = this.owners.get(sessionId);
-      this.forget(sessionId);
-      if (peer !== undefined) this.sessionsByPeer.get(peer)?.delete(sessionId);
+      this.dropOwnership(sessionId);
+    };
+    // When the registry refuses insertion (64 aliases in use and every
+    // remaining row is indispensable), the new session was never admitted.
+    // The source must forget it the same way, otherwise it would track a
+    // ghost that never reaches the display.
+    this.options.bridge.onSessionSaturated = (sessionId) => {
+      this.dropOwnership(sessionId);
     };
     this.server = new IpcServer({
       paths: this.paths,
@@ -281,9 +294,25 @@ export class LiveSource {
     this.terminal.delete(sessionId);
   }
 
+  // Drop every trace of ownership the source holds for a session: the owner,
+  // the terminal bookkeeping, the pending detach and the per-peer set. Called
+  // when the registry evicts a row or refuses insertion, so the source never
+  // tracks a ghost.
+  private dropOwnership(sessionId: string): void {
+    this.cancelPendingDetach(sessionId);
+    const peer = this.owners.get(sessionId);
+    this.forget(sessionId);
+    if (peer !== undefined) this.sessionsByPeer.get(peer)?.delete(sessionId);
+  }
+
   // Returns true when this peer becomes the owner of a session the bridge did
   // not know yet, so the caller can report its provenance after the event that
   // created the session has been ingested.
+  //
+  // This never selects a victim: admission is decided by the registry when
+  // the event is ingested, using the shared eviction order that protects the
+  // manual selection and pending interactions. The registry calls back through
+  // onSessionEvicted / onSessionSaturated so this map stays in sync.
   private own(peer: number, sessionId: string): boolean {
     this.cancelPendingDetach(sessionId);
     let sessions = this.sessionsByPeer.get(peer);
@@ -293,17 +322,6 @@ export class LiveSource {
     }
     if (sessions.has(sessionId)) {
       return false;
-    }
-    if (sessions.size >= MAX_SESSIONS_PER_PEER) {
-      // Prefer evicting an already finished session; closing a running one
-      // would be a lie to the user. If every session is running, evict the
-      // oldest one.
-      const victim = [...sessions].find((id) => this.terminal.has(id)) ?? sessions.values().next().value;
-      if (victim !== undefined) {
-        this.options.bridge.ingest({ kind: 'session.closed', sessionId: victim, at: Date.now() });
-        this.forget(victim);
-        sessions.delete(victim);
-      }
     }
     sessions.add(sessionId);
     this.owners.set(sessionId, peer);
@@ -400,7 +418,11 @@ export class LiveSource {
         this.terminal.delete(sessionId);
       }
       this.options.bridge.ingest(event);
-      if (newlyOwned) {
+      // The registry may have refused insertion (saturated) during ingest; in
+      // that case onSessionSaturated drops ownership synchronously and the
+      // provenance event must not be emitted for a session that was never
+      // admitted.
+      if (newlyOwned && this.owners.get(sessionId) === peer) {
         // Provenance for the registry only: client type and peer id never reach
         // the device. Sent after the event so the session exists in the
         // registry, otherwise a first session would stay unattributed.
