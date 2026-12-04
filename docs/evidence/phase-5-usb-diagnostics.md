@@ -12,7 +12,7 @@ campaign is validated; RC1 `dd7d1d57…` is frozen.
 
 | Item | Value |
 | --- | --- |
-| Device | ESP32-C3, MAC `44:BD:8D:4E:27:A4`, `/dev/ttyACM0` |
+| Device | ESP32-C3, MAC `xx:xx:xx:xx:xx:xx`, `/dev/ttyACM0` |
 | Installed 4.1 | `2ff67b7180779354d785b07efd758920892cd0f381ab6ed3519c3fffee88caa2`, 411 232 B |
 | Full backup (fresh) | `25c1d7ffd28d28031b976e27daa57882ec7f26924bafd9e5b0f2f8af970fada9`, 4 194 304 B |
 | Bridge 4.1 | `/tmp/opencode/buddy41`, commit `58bd386` |

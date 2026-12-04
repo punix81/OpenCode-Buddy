@@ -21,7 +21,7 @@ Classification: **VERIFIED** = produced in this session; **NOT VERIFIED** = no m
 
 | Control | Value |
 | --- | --- |
-| Device | ESP32-C3 rev v0.4, 4 MB XMC, MAC `44:bd:8d:4e:27:a4` (same unit as the Phase 6 campaign) |
+| Device | ESP32-C3 rev v0.4, 4 MB XMC, MAC `xx:xx:xx:xx:xx:xx` (same unit as the Phase 6 campaign) |
 | Port held by | `opencode-buddy.service` (user unit, 0.3.0 install, LIVE bridge) — stopped with Product Owner authorization before the flash, restarted after |
 | Pre-flash app @ `0x10000` | `e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac` — byte-identical to the validated multi-session image `e7149e62…` |
 | Restore path (agreed) | app-only restore at `0x10000` from `.backups/phase6-multisession-2026-11-29/firmware-multisession.bin` (`e7149e62…`); full 4 MiB backup `.backups/phase6-multisession-2026-11-29/full-before-flash.bin` (`27c15969…`) |

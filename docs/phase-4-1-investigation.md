@@ -50,7 +50,7 @@ For each image, record:
 
 ## 5. Controlled environment
 
-Same ESP32-C3 (MAC `44:bd:8d:4e:27:a4`), same USB cable, same host port (bus 001, hub port 002), same
+Same ESP32-C3 (MAC `xx:xx:xx:xx:xx:xx`), same USB cable, same host port (bus 001, hub port 002), same
 Linux host, 115200 8N1, bridge `1b43a6a`, esptool 5.7.0 `--no-stub`, application-only at `0x10000`.
 The host cannot power-cycle the VMware virtual hub programmatically; physical unplug/replug is
 requested from the Product Owner for cold boots. Software resets use a minimal `RESTART` command or

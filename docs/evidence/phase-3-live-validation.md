@@ -1,6 +1,6 @@
 # Phase 3 — live validation evidence
 
-Environment: OpenCode 2.4.1 (Bun), bridge on Node 24, ESP32-C3 `44:BD:8D:4E:27:A4` on `/dev/ttyACM0`,
+Environment: OpenCode 2.4.1 (Bun), bridge on Node 24, ESP32-C3 `xx:xx:xx:xx:xx:xx` on `/dev/ttyACM0`,
 test project `/tmp/opencode/live-test` (git repository, plugin configured by absolute directory path).
 
 All observations below come from the bridge log of the session, not from a reconstruction.

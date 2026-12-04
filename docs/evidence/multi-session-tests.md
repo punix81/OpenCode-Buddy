@@ -125,7 +125,7 @@ This is a **development functional validation under VMware**, not the final hard
 
 | Control | Value |
 | --- | --- |
-| Device | ESP32-C3 QFN32 rev v0.4, 4 MB XMC, MAC `44:bd:8d:4e:27:a4` |
+| Device | ESP32-C3 QFN32 rev v0.4, 4 MB XMC, MAC `xx:xx:xx:xx:xx:xx` |
 | Active slot | `app0` (`ota_0`) at `0x10000`, size `0x140000`, from the partition table read on the device |
 | Firmware replaced | Phase 4.1 `2ff67b71…`, 411 232 B (read and hashed before writing) |
 | Written image | `e7149e62…`, 419 696 B at `0x10000`, esptool internal hash verified |

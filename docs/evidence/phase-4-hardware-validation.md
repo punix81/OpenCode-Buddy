@@ -26,7 +26,7 @@ Backups in `.backups/phase4-2026-11-26/`:
 
 ## 2. Flash procedure
 
-- Device: ESP32-C3, MAC `44:bd:8d:4e:27:a4`, USB `303a:1001`, 4 MB flash.
+- Device: ESP32-C3, MAC `xx:xx:xx:xx:xx:xx`, USB `303a:1001`, 4 MB flash.
 - Bridge stopped; single owner of `/dev/ttyACM0` verified.
 - Full read before any write; app extracted and hash-matched to Phase 3.1.
 - Application only at `0x10000`, esptool **5.7.0**, `--no-stub`; bootloader, partitions and NVS not

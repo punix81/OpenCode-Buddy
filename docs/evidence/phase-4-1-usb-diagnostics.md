@@ -2,7 +2,7 @@
 
 Date: 2026-11-26
 Scope: the intermittent "hello/heartbeats but no ACK" failure of the Phase 4 image after cold boots.
-Device: ESP32-C3 DevKitM-1, MAC `44:BD:8D:4E:27:A4`, native USB-Serial-JTAG (`303a:1001`).
+Device: ESP32-C3 DevKitM-1, MAC `xx:xx:xx:xx:xx:xx`, native USB-Serial-JTAG (`303a:1001`).
 Host: same Linux VM, same cable and port as Phase 4. Toolchain: PlatformIO `espressif32@6.5.0`,
 Arduino core `2.0.14`, esptool 5.7.0 `--no-stub`.
 

@@ -64,6 +64,17 @@ function isText(bytes) {
   return true;
 }
 
+// Personal build paths from ANY machine, not only this one. The current-user
+// scan is kept, but it proves nothing on its own: a kit built on another
+// workstation carries that account's name, and a root build leaks /root/.
+// Placeholders with angle brackets (<operator>, <user>, <opérateur>) are not
+// flagged.
+const BUILD_PATH_PATTERNS = [
+  { re: /\/home\/[a-z_][a-z0-9._-]{1,31}(\/|$)/, label: 'Linux home path' },
+  { re: /\/root(\/|$)/, label: 'root home path' },
+  { re: /[A-Za-z]:[\\/](Users|Documents and Settings)[\\/][A-Za-z0-9._-]+([\\/]|$)/i, label: 'Windows user path' },
+  { re: /\/Users\/[A-Za-z0-9._-]+(\/|$)/, label: 'macOS user path' },
+];
 const MAC = /\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/g;
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/;
@@ -127,6 +138,14 @@ function scanTree(root, { kind, label }) {
         else personal.push(message);
       } else if (user.length >= 3 && raw.includes(Buffer.from(user))) {
         personal.push(`${rel}: user name (binary or text)`);
+      }
+      const rawLatin1 = raw.toString('latin1');
+      for (const { re, label } of BUILD_PATH_PATTERNS) {
+        if (re.test(rawLatin1)) {
+          const message = `${rel}: ${label} (binary or text)`;
+          if (acknowledgeKitFirmwarePaths && kind === 'kit' && rel === 'firmware.bin') accepted.push(message);
+          else personal.push(message);
+        }
       }
       if (content === '') continue;
       if (PRIVATE_KEY.test(content)) personal.push(`${rel}: private key`);
