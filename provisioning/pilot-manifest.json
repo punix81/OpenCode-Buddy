@@ -15,7 +15,7 @@
   "toolchain": {
     "platformioPlatform": "espressif32@6.5.0",
     "framework": "framework-arduinoespressif32@3.20014.231204",
-    "flashMode": "qio",
+    "flashMode": "dio",
     "flashFrequency": "80m"
   },
   "image": {

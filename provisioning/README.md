@@ -19,9 +19,15 @@ All values come from `firmware/platformio.ini` (`espressif32@6.5.0`,
 | OTA selector (`otadata` content) | `boot_app0.bin` | `0xe000` | 8 192 B | `f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0` |
 | Application | `firmware.bin` | `0x10000` | 419 696 B | `e7149e622e92dd6fc19c39af72bc6c8b868c34d6381fddb818da3129a0d9fcac` |
 
-Flash settings: `qio`, `80m`, `4MB`, `115200` baud for provisioning. The write uses `--no-stub`
+Flash settings (as built and as written): `dio`, `80m`, `4MB`, `115200` baud for provisioning. The
+Arduino builder maps the board's `qio` configuration to `dio`, and the preserved images carry
+`dio` in their headers; the kit passes these values to `--flash_mode`/`--flash_freq`/`--flash_size`
+so the written bytes match the verified files exactly. The write uses `--no-stub`
 and `--no-compress`, matching the validated application-only procedure; a higher baud can be
 requested explicitly but is not the default.
+
+> **Note for the frozen 0.3.0 kit.** The 0.3.0 kit archive keeps the manifest that declared `qio`;
+> it is blocked for handover and must be regenerated from this manifest before any handover.
 
 The application is the **validated multi-session image** `e7149e62…` that already runs on the
 development unit. It is preserved byte-for-byte. RC1 `dd7d1d57…` remains untouched and is not used
