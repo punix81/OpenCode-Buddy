@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first release.
 
+## [Unreleased]
+
+### Firmware 0.2.1 — path-clean distribution candidate (2026-12-04)
+
+- Bump the firmware version from 0.2.0 to **0.2.1** (protocol major unchanged at 1, no functional,
+  protocol, graphic or layout change).
+- Close the personal-path finding of the 0.3.0 kit for this candidate: the application image is built
+  in an isolated workspace with `-ffile-prefix-map` / `-fmacro-prefix-map` / `-fdebug-prefix-map`
+  translating the build workspace, the toolchain home and the framework packages to neutral
+  prefixes. The validated multi-session image `e7149e62…` (0.2.0) and RC1 are unchanged and remain
+  preserved; the 0.3.0 kit remains blocked.
+- The candidate image (`effd6bdd…`, 419 696 B, DIO/80m/4MB, rotation 0) is **not hardware-validated**;
+  its only visual difference from the 0.2.0-based preview is the version glyph on the System screen
+  (246/288 preview images pixel-identical, 42/42 differ only in that glyph).
+- The blank-board kit candidate is complete and passes `verifyKit` and the fake-esptool end-to-end
+  flow; no board has been flashed.
+
 ## [0.3.0] — Pilot Edition (2026-12-03)
 
 ### Pilot distribution
