@@ -2,6 +2,10 @@
 
 A physical desktop companion for [OpenCode](https://opencode.ai) v2.
 
+![Illustrated banner for OpenCode Buddy](docs/images/opencode-buddy-banner.png)
+
+*Promotional illustration.*
+
 OpenCode Buddy shows, in real time, what your AI coding agent is doing: thinking, calling tools,
 waiting for a permission, failing, compacting its context, or finishing successfully. It combines an
 animated virtual companion with a compact developer dashboard on a 1.28" round display, driven by an
@@ -42,6 +46,12 @@ pending a Product Owner decision. No enclosure STL exists. See
 [docs/pilot/](docs/pilot/), [the release notes](docs/pilot/release-notes-0.3.0.md),
 [known gaps](docs/pilot/distribution-gaps.md) and [the Phase 7 report](docs/phase-7-report.md).
 
+## At a glance
+
+![Illustration of OpenCode Buddy beside a desktop workstation](docs/images/opencode-buddy-desk.png)
+
+*Illustrative desk setup, not a product photograph or evidence of hardware validation.*
+
 ## Why
 
 Developers running long agent sessions switch to the terminal to check progress and to answer
@@ -61,7 +71,10 @@ normalized state and counters.
 Wiring is identical to the pre-existing `Codex-Quota-Mini` reference build and is documented, with
 its source evidence, in [hardware/wiring.md](hardware/wiring.md).
 
-## Quick start
+## Quick start from source
+
+For the packaged 0.3.0 pilot and its validation limits, start with the
+[pilot distribution guide](docs/pilot/). The commands below are for a source checkout.
 
 ```sh
 cd bridge
@@ -149,7 +162,7 @@ keeping the complete online/total counts. See [dashboard metrics](docs/dashboard
   [Phase 5 USB diagnostics](docs/evidence/phase-5-usb-diagnostics.md) ·
   [Preserved artifacts](docs/evidence/phase-5-artifacts.md)
 - [Phase 6 architecture](docs/phase-6-architecture.md) · [Phase 6 plan](docs/phase-6-plan.md) ·
-  [Installation](docs/installation.md) · [Configuration](docs/configuration.md) ·
+  [Configuration](docs/configuration.md) ·
   [Firmware management](docs/firmware-management.md)
 
 ## Contributing
