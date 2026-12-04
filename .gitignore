@@ -68,6 +68,8 @@ bridge/dist/
 
 # Local portable package output (scripts/package-portable.mjs --out release)
 release/
+# Verified candidate host packages, distinct from release/ (frozen) and ignored
+release-candidates/
 
 __pycache__/
 *.pyc
