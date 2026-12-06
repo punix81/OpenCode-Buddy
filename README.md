@@ -17,15 +17,19 @@ It is a display and a request surface. It never approves a permission for you, n
 responses, tool arguments, file contents or paths anywhere, and it has no Wi-Fi, no Bluetooth and no
 telemetry. The device only ever receives normalized state and counters.
 
-## Current status (2026-12-04)
+## Current status (2026-12-06)
 
-**Pilot Edition 0.3.0 is prepared, not published.** The host packages (Linux x64, Windows x64) are
-built and were exercised in isolated directories. The blank-board provisioning kit is prepared but
-**blocked for handover** (see [known limits](#known-limits)). No new board has been flashed. Windows
-0.3.0 is **not** validated natively; the archive was cross-built from Linux. Hardware validation on a
-native physical host (cold boots, USB reconnections, soak, endurance, six-screen matrix) remains a
-Phase 6 gate. The device beside this document that the author uses daily runs the validated
-multi-session application; the frozen RC1 `dd7d1d57…` remains preserved and is not used by the pilot.
+**Pilot Edition 0.3.0 is prepared, not published.** Both Ubuntu/Linux x64 and Windows x64 are in scope.
+
+- **Ubuntu/Linux x64:** the host package was tested in an isolated installation.
+- **Windows x64:** a natively built package was installed on one physical Windows PC. The owner
+  confirmed LIVE operation with an existing Buddy after starting the bridge manually. This is a
+  smoke test, not full native validation. Autostart, rollback, and the antivirus alert on the unsigned
+  Windows helper still need follow-up before distribution.
+
+The blank-board provisioning kit remains **blocked for handover** (see [known limits](#known-limits)).
+No new board has been flashed. The author's daily device runs the validated multi-session
+application; the frozen RC1 `dd7d1d57…` remains preserved and is not used by the pilot.
 
 Read [the Phase 7 report](docs/phase-7-report.md), [the Phase 7.1 report](docs/phase-7-1-report.md),
 [the pilot distribution guide](docs/pilot/), [the release notes](docs/pilot/release-notes-0.3.0.md) and
@@ -70,11 +74,18 @@ The 0.3.0 Pilot Edition packages the working Buddy for a small number of colleag
 Quick starts: [English](docs/pilot/quickstart-en.md) · [Français](docs/pilot/quickstart-fr.md) ·
 [Deutsch](docs/pilot/quickstart-de.md)
 
-**Read this before installing.** The host packages are local artifacts under `release/`; they are not
-published as GitHub Releases and there is nothing to download from this repository. Windows 0.3.0 is
-cross-built and **not natively validated**. The provisioning kit is internal and **blocked for
-handover** pending a Product Owner decision. No enclosure STL exists. See
-[known gaps](docs/pilot/distribution-gaps.md) and [the release notes](docs/pilot/release-notes-0.3.0.md).
+**Read this before installing.** The Ubuntu/Linux x64 and Windows x64 host packages are local
+artifacts under `release/`. They are not available through GitHub Releases yet. GitHub's automatic
+“Source code” ZIP is not a Windows installer.
+
+If you already have a Windows pilot package, extract it into a fresh folder. Find the directory
+containing both `install.mjs` and `windows/install.ps1`: it is the extraction root in a native
+build and may be a named subfolder in a cross-build. Preview the installation before applying it.
+Start the bridge manually for the initial LIVE test; Windows autostart is optional.
+
+The provisioning kit is internal and **blocked for handover** pending a Product Owner decision.
+No enclosure STL is included. See [known gaps](docs/pilot/distribution-gaps.md) and
+[the release notes](docs/pilot/release-notes-0.3.0.md).
 
 ## Starting from source
 
@@ -171,9 +182,9 @@ transmitted. See [docs/architecture.md](docs/architecture.md).
 
 ## Known limits
 
-- **Windows native validation is pending.** The 0.3.0 Windows archive was cross-built from Linux;
-  named-pipe, COM discovery, plugin install, autostart and rollback must be recorded on a native
-  Windows host before Windows support is claimed.
+- **Full Windows native validation is pending.** Installation and LIVE operation passed a manual
+  smoke test on one physical Windows PC. Autostart, rollback, and the remaining checks in the
+  [Windows validation checklist](docs/pilot/windows-native-validation.md) are still open.
 - **Provisioning has not been exercised on new hardware.** No new board has been flashed; each flash
   requires explicit per-board approval. The internal provisioning kit is **blocked for handover**
   because the validated firmware binary embeds build paths containing the operator's home directory
