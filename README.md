@@ -19,7 +19,7 @@ telemetry. The device only ever receives normalized state and counters.
 
 ## Current status (2026-12-06)
 
-**Pilot Edition 0.3.0 is prepared, not published.** Both Ubuntu/Linux x64 and Windows x64 are in scope.
+**[Pilot Edition 0.3.0 is available as a prerelease](https://github.com/punix81/OpenCode-Buddy/releases/tag/v0.3.0).** Both Ubuntu/Linux x64 and Windows x64 are in scope.
 
 - **Ubuntu/Linux x64:** the host package was tested in an isolated installation.
 - **Windows x64:** a natively built package was installed on one physical Windows PC. The owner
@@ -74,8 +74,8 @@ The 0.3.0 Pilot Edition packages the working Buddy for a small number of colleag
 Quick starts: [English](docs/pilot/quickstart-en.md) · [Français](docs/pilot/quickstart-fr.md) ·
 [Deutsch](docs/pilot/quickstart-de.md)
 
-**Read this before installing.** The Ubuntu/Linux x64 and Windows x64 host packages are local
-artifacts under `release/`. They are not available through GitHub Releases yet. GitHub's automatic
+**Read this before installing.** Download the Ubuntu/Linux x64 or Windows x64 host package from the
+[0.3.0 pilot release](https://github.com/punix81/OpenCode-Buddy/releases/tag/v0.3.0). GitHub's automatic
 “Source code” ZIP is not a Windows installer.
 
 If you already have a Windows pilot package, extract it into a fresh folder. Find the directory
@@ -84,7 +84,7 @@ build and may be a named subfolder in a cross-build. Preview the installation be
 Start the bridge manually for the initial LIVE test; Windows autostart is optional.
 
 The provisioning kit is internal and **blocked for handover** pending a Product Owner decision.
-No enclosure STL is included. See [known gaps](docs/pilot/distribution-gaps.md) and
+The [enclosure STL files](hardware/enclosure/README.md) are available separately. See [known gaps](docs/pilot/distribution-gaps.md) and
 [the release notes](docs/pilot/release-notes-0.3.0.md).
 
 ## Starting from source
@@ -117,6 +117,14 @@ and never receives simulated data.
 
 Wiring is identical to the pre-existing `Codex-Quota-Mini` reference build and is documented, with
 its source evidence, in [hardware/wiring.md](hardware/wiring.md).
+
+### Printed enclosure
+
+The red and gold enclosure is available as six STL files. See the [enclosure guide](hardware/enclosure/README.md) for the files and fit notes.
+
+![Red and gold OpenCode Buddy enclosure, with the round screen showing Thinking](hardware/enclosure/opencode-buddy-red-gold.png)
+
+*Studio retouch based on a photo of the assembled Buddy.*
 
 ## Architecture
 
@@ -152,7 +160,7 @@ transmitted. See [docs/architecture.md](docs/architecture.md).
 | `hardware/` | Wiring, bill of materials, enclosure notes | Phase 0 |
 | `scripts/` | Reproducible maintenance, install, packaging and audit scripts | Phase 5 → 7 |
 | `provisioning/` | Internal provisioning manifest (kit blocked for handover) | Internal |
-| `release/` | Local release artifacts — **not** published as GitHub Releases | Local only |
+| `release/` | Local build output; published packages are listed on GitHub Releases | Local only |
 
 ## Documentation
 
@@ -189,16 +197,16 @@ transmitted. See [docs/architecture.md](docs/architecture.md).
   requires explicit per-board approval. The internal provisioning kit is **blocked for handover**
   because the validated firmware binary embeds build paths containing the operator's home directory
   (see [firmware privacy](docs/pilot/firmware-privacy.md)).
-- **No enclosure STL/STEP/3MF exists.** `hardware/enclosure/` contains only a README; there is no
-  printable model to distribute.
+- **Enclosure format:** STL meshes are available for the reference build. STEP and 3MF source files
+  and fit checks for alternate modules are not included.
 - **USB hardware acceptance is open.** Cold boots, USB reconnections, soak, endurance and the
   six-screen panel measurements remain Phase 6 gates on a native physical host. The USB
   handshake/RX behaviour is **not** declared resolved; the VMware environment is not the reference.
 - **Unsigned archives.** SmartScreen/Defender warnings must be documented, never bypassed.
 - **Historical evidence is preserved**, including the original Phase 4 failure report and the
   Phase 5 artefacts; nothing has been deleted or rewritten.
-- The local `release/` directory contains build artifacts; it is not a GitHub Release and the
-  artifacts are not offered for download here.
+- The local `release/` directory is build output. Download the published pilot archives from
+  [GitHub Releases](https://github.com/punix81/OpenCode-Buddy/releases/tag/v0.3.0).
 
 ## Contributing
 
