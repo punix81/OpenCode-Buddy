@@ -31,6 +31,7 @@ void AnimationEngine::tick(uint32_t now, BuddyState state, bool quiet) {
     frame_.previous = current_;
     current_ = state;
     entered_ = now;
+    stateChangedPending_ = true;
   }
   frame_.age = now - entered_;
   const uint32_t blink = (frame_.elapsedMs + 620) % kBlinkPeriodMs;

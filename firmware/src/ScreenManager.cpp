@@ -133,7 +133,11 @@ void ScreenManager::update(uint32_t now) {
       screen_ == ScreenId::Buddy ? animation_->intervalMs(state_->state())
                                  : (quiet ? 500 : kDashboardIntervalMs);
 
-  if (dirty_ || animation_->due(now, interval)) {
+  // A reported state change (Thinking -> Working, …) paints the new state in
+  // this same loop iteration instead of one interval later. An event repeating
+  // the same state never forces a frame (the engine dedupes the clock).
+  const bool stateChanged = animation_->takeStateChanged();
+  if (dirty_ || stateChanged || animation_->due(now, interval)) {
     render(now);
     animation_->markPushed(now);
     dirty_ = false;
@@ -145,10 +149,12 @@ void ScreenManager::render(uint32_t now) {
   const uint32_t startUs = micros();
   ui::drawScreen(g, screen_, *state_, *face_, animation_->frame(), toast_, now-lastInteraction_,
                  languageFrom(preferences_->language()));
-  display_->push();
+  const bool pushed = display_->push();
 
   const uint32_t elapsedUs = micros() - startUs;
-  ++pushCount_;
+  if (pushed) {
+    ++pushCount_;
+  }
   ++renderCount_;
   renderSumUs_ += elapsedUs;
   if (elapsedUs > renderMaxUs_) {

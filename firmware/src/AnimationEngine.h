@@ -29,12 +29,22 @@ class AnimationEngine {
   bool due(uint32_t now, uint32_t interval) const;
   void markPushed(uint32_t now);
 
+  // True once after each reported state change (read-and-clear). The screen
+  // uses it to paint the new state immediately instead of waiting for the
+  // next frame interval; an identical repeated event never sets it.
+  bool takeStateChanged() {
+    const bool changed = stateChangedPending_;
+    stateChangedPending_ = false;
+    return changed;
+  }
+
  private:
   BuddyState current_ = BuddyState::Offline;
   uint32_t entered_ = 0;
   uint32_t start_ = 0;
   uint32_t lastPush_ = 0;
   MotionFrame frame_;
+  bool stateChangedPending_ = false;
 };
 
 }  // namespace buddy

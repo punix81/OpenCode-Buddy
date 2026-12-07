@@ -19,13 +19,19 @@ class DisplayManager {
   lgfx::LGFX_Sprite& canvas() { return canvas_; }
   lgfx::LovyanGFX& panel() { return panel_; }
 
-  void push();
+  // Pushes the frame to the panel. Returns false when the canvas is
+  // byte-identical to the frame already on the panel (nothing to send).
+  bool push();
   bool ready() const { return ready_; }
 
  private:
   DisplayPanel panel_;
   lgfx::LGFX_Sprite canvas_{&panel_};
   bool ready_ = false;
+  bool pushed_ = false;
+  uint64_t pushedHash_ = 0;
+  // 220 x 220 palette_8bit sprite plus margin; larger buffers fall back to always pushing.
+  static constexpr size_t kPushHashCapacity = 128 * 1024;
 };
 
 }  // namespace buddy

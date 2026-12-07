@@ -59,12 +59,20 @@ void BuddyFace::draw(Canvas& g,BuddyState s,const BuddyMetrics& metrics,const Mo
   g.fillRoundRect(24,52+breath,172,88,39,Surface);
   const int phase = m.quiet ? 256 : std::min<uint32_t>(m.age,240)*256/240;
   const int eased = phase*phase*(768-2*phase)/65536;
+  // Active states loop in step: the pupils glance dot to dot and the lit dot
+  // carries the accent while the others recede to halo. Everything derives
+  // from the monotonic clock, so a repeated snapshot cannot restart it.
+  // Quiet mode pins t to 0 and must keep the static look, so it is exempt.
+  const bool activeLoop = s == BuddyState::Thinking || s == BuddyState::Working;
+  const uint32_t stepPeriod = s == BuddyState::Working ? 350 : 360;
+  const uint32_t step = (t / stepPeriod) % 3;
+  const int glance = (m.quiet || !activeLoop) ? 0 : (static_cast<int>(step) - 1) * 5;
   for (int side : {-1,1}) {
     const int height = old.height + (p.height-old.height)*eased/256;
     const int h = std::max(6,height-(height-6)*m.lid/255);
     const int x = center+side*38;
     const int y = 92+breath+side*(old.tilt+(p.tilt-old.tilt)*eased/256);
-    lens(g,x,y,h,p.gazeX+wave/3,p.gazeY,c,s);
+    lens(g,x,y,h,p.gazeX+wave/3+glance,p.gazeY,c,s);
     if (s == BuddyState::Error || s == BuddyState::Working) {
       const int slope = s == BuddyState::Error ? side : -side;
       g.fillTriangle(x-30,y-h/2-3,x+30,y-h/2-3,x+slope*30,y-h/2+9,Surface);
@@ -80,7 +88,11 @@ void BuddyFace::draw(Canvas& g,BuddyState s,const BuddyMetrics& metrics,const Mo
     case BuddyState::PermissionRequired:
       g.fillCircle(center,mouth,5,c); g.fillCircle(center,mouth,2,Surface); break;
     case BuddyState::Thinking:
-      for(int i=0;i<3;++i) g.fillCircle(99+11*i,mouth,2+(t/360%3==unsigned(i)),c);
+      for(int i=0;i<3;++i) {
+        const bool lit = unsigned(i) == step;
+        const bool bright = !m.quiet && lit;
+        g.fillCircle(99+11*i,mouth,2+(lit?1:0),bright||m.quiet?c:halo(c));
+      }
       break;
     case BuddyState::Generating:
       for(int i=0;i<7;++i) {
