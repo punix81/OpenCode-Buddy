@@ -13,6 +13,7 @@ struct MotionFrame {
   uint16_t cycleMs = 0;   // 0..999
   uint8_t pulse = 0;      // 0..255 triangle wave, 1 Hz
   uint8_t lid = 0;
+  uint8_t activityStep = 0;  // Shared by Thinking and Working, 0..2.
   uint32_t age = 0;
   BuddyState previous = BuddyState::Offline;
   bool quiet = false;

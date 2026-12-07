@@ -8,6 +8,7 @@ namespace {
 
 constexpr uint32_t kBlinkPeriodMs = 4200;
 constexpr uint32_t kBlinkWindowMs = 240;
+constexpr uint32_t kActivityStepMs = 360;
 
 }  // namespace
 
@@ -20,6 +21,7 @@ void AnimationEngine::begin(uint32_t now) {
 void AnimationEngine::tick(uint32_t now, BuddyState state, bool quiet) {
   frame_.elapsedMs = now - start_;
   frame_.cycleMs = static_cast<uint16_t>(frame_.elapsedMs % 1000);
+  frame_.activityStep = static_cast<uint8_t>((frame_.elapsedMs / kActivityStepMs) % 3);
 
   const uint32_t triangle = frame_.elapsedMs % 1000;
   frame_.pulse = static_cast<uint8_t>(triangle < 500 ? (triangle * 255) / 500

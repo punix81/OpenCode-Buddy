@@ -64,8 +64,7 @@ void BuddyFace::draw(Canvas& g,BuddyState s,const BuddyMetrics& metrics,const Mo
   // from the monotonic clock, so a repeated snapshot cannot restart it.
   // Quiet mode pins t to 0 and must keep the static look, so it is exempt.
   const bool activeLoop = s == BuddyState::Thinking || s == BuddyState::Working;
-  const uint32_t stepPeriod = s == BuddyState::Working ? 350 : 360;
-  const uint32_t step = (t / stepPeriod) % 3;
+  const int step = m.quiet ? 0 : m.activityStep;
   const int glance = (m.quiet || !activeLoop) ? 0 : (static_cast<int>(step) - 1) * 5;
   for (int side : {-1,1}) {
     const int height = old.height + (p.height-old.height)*eased/256;
@@ -89,7 +88,7 @@ void BuddyFace::draw(Canvas& g,BuddyState s,const BuddyMetrics& metrics,const Mo
       g.fillCircle(center,mouth,5,c); g.fillCircle(center,mouth,2,Surface); break;
     case BuddyState::Thinking:
       for(int i=0;i<3;++i) {
-        const bool lit = unsigned(i) == step;
+        const bool lit = i == step;
         const bool bright = !m.quiet && lit;
         g.fillCircle(99+11*i,mouth,2+(lit?1:0),bright||m.quiet?c:halo(c));
       }
@@ -103,9 +102,12 @@ void BuddyFace::draw(Canvas& g,BuddyState s,const BuddyMetrics& metrics,const Mo
     case BuddyState::Interrupted:
       for(int x : {105,113}) g.fillRoundRect(x,mouth-5,3,10,1,c);
       break;
-    case BuddyState::Working: case BuddyState::Compacting:
-      for(int i=0;i<3;++i) g.fillRoundRect(98+9*i,mouth,7,3,1,i==int(t/350%3)?c:halo(c));
+    case BuddyState::Working: case BuddyState::Compacting: {
+      const int litStep = s == BuddyState::Working ? step : int(t/350%3);
+      for(int i=0;i<3;++i)
+        g.fillRoundRect(98+9*i,mouth,7,3,1,i==litStep?c:halo(c));
       break;
+    }
     case BuddyState::Retrying: if (metrics.retryAttempt) break; [[fallthrough]];
     default: g.fillRoundRect(103,mouth,14,3,1,c);
   }

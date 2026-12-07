@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "Config.h"
+#include "SpriteDamage.h"
 
 static void check(bool condition, const char* message) {
   if (condition) return;
@@ -58,6 +59,47 @@ int main() {
   check(engine.intervalMs(BuddyState::Working) == 250, "quiet cadence lost");
   check(engine.frame().lid == 0, "quiet mode did not suspend the blink");
   check(!engine.takeStateChanged(), "quiet flag tick reported a change");
+
+  AnimationEngine sustained;
+  sustained.begin(0);
+  sustained.tick(0, BuddyState::Thinking, false);
+  check(sustained.takeStateChanged(), "entering a sustained Thinking state");
+  sustained.tick(180350, BuddyState::Thinking, false);
+  const auto thinkingStep = sustained.frame().activityStep;
+  check(sustained.frame().age == 180350, "Thinking clock stopped during a long silence");
+  sustained.tick(180350, BuddyState::Working, false);
+  check(sustained.takeStateChanged(), "Working transition must repaint immediately");
+  check(sustained.frame().activityStep == thinkingStep, "activity step jumped on transition");
+  sustained.tick(180360, BuddyState::Working, false);
+  check(sustained.frame().activityStep != thinkingStep, "activity loop paused at transition");
+  sustained.tick(360350, BuddyState::Working, false);
+  check(sustained.frame().age == 180000, "Working clock stopped during a long silence");
+  const auto workingStep = sustained.frame().activityStep;
+  sustained.tick(360710, BuddyState::Working, false);
+  check(sustained.frame().activityStep != workingStep, "Working loop stopped after three minutes");
+  check(!sustained.takeStateChanged(), "unchanged Working state forced a repaint");
+  sustained.tick(360711, BuddyState::Idle, false);
+  check(sustained.takeStateChanged(), "Idle transition must repaint immediately");
+  check(sustained.intervalMs(BuddyState::Idle) == kFrameIntervalIdleMs, "Idle cadence did not resume");
+
+  std::array<uint8_t, kCanvasSize * kCanvasSize> pixels{};
+  SpriteDamage damage;
+  const auto initial = damage.update(pixels.data());
+  check(initial.first == 0 && initial.count == kCanvasSize, "initial frame must repaint the canvas");
+  check(damage.update(pixels.data()).count == 0, "an identical frame was pushed again");
+  constexpr int eyesRow = 91;
+  constexpr int mouthRow = 126;
+  pixels[eyesRow * kCanvasSize + 70] = 1;
+  pixels[mouthRow * kCanvasSize + 99] = 1;
+  const auto animated = damage.update(pixels.data());
+  check(animated.first <= eyesRow && animated.first + animated.count > mouthRow &&
+        animated.count < kCanvasSize, "partial refresh did not cover both animated features");
+  check(damage.update(pixels.data()).count == 0, "partial frame was pushed twice");
+  pixels.back() = 2;
+  const auto last = damage.update(pixels.data());
+  check(last.first > mouthRow && last.first + last.count == kCanvasSize, "last band was not sent");
+  damage.invalidate();
+  check(damage.update(pixels.data()).count == kCanvasSize, "invalidation did not repaint the canvas");
 
   puts("firmware animation tests: PASS");
   return 0;
