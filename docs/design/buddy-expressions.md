@@ -6,9 +6,9 @@
 |---|---|---|
 | offline | Two narrow slate lids | Slow vertical breathing |
 | idle | Soft open lenses and smile | Gaze drift and blink |
-| thinking | Tall blue lenses looking upward, three dots | Stepped emphasis follows the dots |
+| thinking | Tall blue lenses looking upward, three dots | The pupils follow the highlighted dot |
 | generating | Forward gaze, cyan waveform mouth | Seven short streaming bars |
-| working | Shaped lids and violet activity marks | One of three marks brightens |
+| working | Shaped lids and violet activity marks | The pupils follow the highlighted mark |
 | permission_required | Tallest lenses and round open mouth | Amber side tracks breathe |
 | user_input_required | One raised lilac eye | Offset gaze and gentle breathing |
 | success | Curved mint eyes and smile | Two brief star glints |
@@ -18,3 +18,7 @@
 | interrupted | Flat lenses and pause glyph | Restrained neutral face |
 
 The permission label also appears on secondary pages while a request is pending. Gestures remain navigation and preference actions.
+
+Thinking and Working use the same three-step loop. The active mark advances every 360 ms on the
+device clock, and the pupils follow it. The step continues through the Thinking-to-Working
+transition and between bridge updates. In quiet mode, both expressions hold a static pose.

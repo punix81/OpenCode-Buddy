@@ -12,9 +12,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first rel
   **Thinking** or **Working** is reported, with no new OpenCode/bridge event and no blocking delay:
   both states share a phase derived from the monotonic clock, so a repeated snapshot or a transition
   between them never restarts the loop.
-  The pupils now glance dot to dot ("Stepped emphasis", see `docs/design/buddy-expressions.md`) and
-  the lit activity dot carries the accent colour instead of only a 1 px radius change. The working
-  bars are unchanged.
+  The pupils follow the highlighted activity mark in both states. Thinking uses dots and Working
+  uses bars. See `docs/design/buddy-expressions.md`.
 - Paint a reported state change (Thinking → Working, …) in the same loop iteration instead of at the
   next frame interval. Leaving Thinking/Working (Idle, Offline, another screen) stops the active
   loop and the new state renders with its own cadence. Quiet mode still pins the face to its static
@@ -24,8 +23,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first rel
   panel pushes, not render calls.
 - Preview sheets under `docs/design/previews/` were regenerated with `python3 preview.py --sheets`:
   the Thinking/Working cells carry the new motion, and the stale System-screen firmware glyph was
-  brought in line with `kFirmwareVersion` ("0.2.0" → "0.2.1"). No screen, layout, typography, palette
-  or coordinate changed otherwise. Not hardware-validated; acceptance on a real Buddy is pending.
+  brought in line with `kFirmwareVersion` ("0.2.0" → "0.2.1").
+- Host checks cover three simulated minutes in each active state. The owner reported that the Buddy
+  was working. The timed hardware acceptance run remains pending.
 
 ### Firmware 0.2.1 — path-clean distribution candidate (2026-12-04)
 
