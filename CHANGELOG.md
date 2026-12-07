@@ -6,6 +6,27 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from its first rel
 
 ## [Unreleased]
 
+### Firmware — Thinking/Working animation loop (2026-12-07)
+
+- Keep the Buddy's eyes and the three activity dots animating in a time-driven loop while
+  **Thinking** or **Working** is reported, with no new OpenCode/bridge event and no blocking delay:
+  both states share a phase derived from the monotonic clock, so a repeated snapshot or a transition
+  between them never restarts the loop.
+  The pupils follow the highlighted activity mark in both states. Thinking uses dots and Working
+  uses bars. See `docs/design/buddy-expressions.md`.
+- Paint a reported state change (Thinking → Working, …) in the same loop iteration instead of at the
+  next frame interval. Leaving Thinking/Working (Idle, Offline, another screen) stops the active
+  loop and the new state renders with its own cadence. Quiet mode still pins the face to its static
+  look and is pixel-identical to before.
+- Compare the 220 x 220 canvas in bands after rendering and send only the span of rows covering
+  changed bands. Identical frames skip the panel transfer. Diagnostic `fps=`/`push=` counters count
+  panel pushes, not render calls.
+- Preview sheets under `docs/design/previews/` were regenerated with `python3 preview.py --sheets`:
+  the Thinking/Working cells carry the new motion, and the stale System-screen firmware glyph was
+  brought in line with `kFirmwareVersion` ("0.2.0" → "0.2.1").
+- Host checks cover three simulated minutes in each active state. The owner reported that the Buddy
+  was working. The timed hardware acceptance run remains pending.
+
 ### Firmware 0.2.1 — path-clean distribution candidate (2026-12-04)
 
 - Bump the firmware version from 0.2.0 to **0.2.1** (protocol major unchanged at 1, no functional,

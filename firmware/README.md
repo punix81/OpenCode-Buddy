@@ -1,10 +1,7 @@
 # Firmware — ESP32-C3
 
-Status: **Phase 2 implemented; hardware validation pending approval.** The firmware contains the
-Phase 1 display/face/gesture/screen stack plus the ratified NDJSON v1 parser, handshake, heartbeat,
-acknowledgement, resync and error handling.
-
-It does not contain OpenCode event mapping; the bridge is the only source of normalized state.
+The firmware renders the Buddy interface and implements the NDJSON v1 link. The bridge maps
+OpenCode events to the normalized states that the firmware displays.
 
 ## Hardware
 
@@ -21,9 +18,8 @@ and are verified in [`../docs/hardware-audit.md`](../docs/hardware-audit.md) §1
 | Display RST | 0 |
 | TTP223 output | 6 (active HIGH, internal pulldown) |
 
-Panel: `Panel_GC9A01`, `SPI2_HOST`, 27 MHz, inverted colours, BGR order, rotation **1** (90°, set by
-`kDisplayRotation` in `Config.h` for the printed enclosure; the canvas is square and centred, so the
-layout is identical in every rotation).
+Panel configuration uses `Panel_GC9A01`, `SPI2_HOST`, 27 MHz, inverted colours and BGR order.
+`kDisplayRotation` in `Config.h` defaults to **0**.
 Toolchain: PlatformIO, `espressif32@6.5.0`, `esp32-c3-devkitm-1`, Arduino, C++17, USB CDC on boot.
 Libraries: LovyanGFX 1.2.21, ArduinoJson 7.4.3.
 
@@ -31,8 +27,8 @@ Libraries: LovyanGFX 1.2.21, ArduinoJson 7.4.3.
 
 | Component | Responsibility |
 | --- | --- |
-| `DisplayManager` | Panel init and the single 220 × 220 8-bit canvas. |
-| `ScreenManager` | Six screens, layout, auto-return, quiet-mode behaviour. |
+| `DisplayManager` | Panel init, the single 220 × 220 8-bit canvas and partial transfers. |
+| `ScreenManager` | Seven screens, layout, auto-return, quiet-mode behaviour. |
 | `BuddyFace` | Procedural eyes, mouth, ring, particles and badges for all 12 states. |
 | `AnimationEngine` | Time-derived blink, pulse and frame scheduling. |
 | `StateManager` | Normalized state, metrics, link states, terminal-state expiry, mock source flag. |
@@ -65,9 +61,15 @@ vectors as the TypeScript side.
 
 ## Rendering strategy
 
-One 220 × 220 8-bit canvas (48 400 bytes) covers the visible disc. A frame is a single contiguous
-`pushSprite`; dashboards push only when content changes. Animations are procedural and every state
-has a text label, so no state depends on colour alone.
+One 220 × 220 8-bit canvas (48 400 bytes) covers the visible disc. After rendering, the firmware
+compares eight-row bands with the last frame sent to the panel. A single clipped `pushSprite`
+transfers the span from the first changed band to the last. Identical frames skip the transfer.
+
+On the Buddy screen, the pupils and the three activity marks in **Thinking** and **Working** share a
+360 ms step driven by the ESP32 clock. The loop continues between bridge updates and keeps its phase
+across repeated snapshots and the transition from Thinking to Working. State changes repaint on
+the next pass through the main loop. Quiet mode keeps the face still, and other screens follow
+their own rendering cadence. Every state has a text label.
 
 ## Build
 
@@ -84,13 +86,14 @@ ArduinoJson copies.
 ## Tests
 
 ```sh
-# Host tests for the parser, with the shared protocol vectors
+# Host tests, including animation and the shared protocol vectors
 firmware/test/host/run.sh
 ```
 
-The host suite covers valid/invalid vectors, sequence duplicates/stale/gaps, ACK values, resync,
-invalid input preserving the last state, token total computation, mock source, config clamping and
-the 2047/2048-byte boundary.
+The host suite covers the shared protocol vectors and parser bounds. The animation test advances
+the clock through three minutes in Thinking and three minutes in Working, checks the return to Idle
+and verifies which row bands need a transfer. The
+[mock preview suite](../tools/ui-preview/README.md) checks the rendered pixels on the host.
 
 ## Bench instrumentation
 
@@ -98,7 +101,7 @@ the 2047/2048-byte boundary.
 free-form serial diagnostics would collide with NDJSON. A separate diagnostic build can enable them
 for memory/FPS measurement; it must not be used with the bridge.
 
-## Verification status
+## Historical Phase 2 verification
 
 - Build: **372 250 B flash (28.4 %)**, **20 420 B static RAM (6.2 %)**, image 406 576 B,
   SHA-256 `76e85421…1c0f470c`; clean build with no warnings from Buddy sources.

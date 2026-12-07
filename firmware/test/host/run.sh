@@ -45,6 +45,15 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 "$OUT-localization"
 
 g++ -std=c++17 -O2 -Wall -Wextra \
+  -I "$ROOT/firmware/include" \
+  -I "$ROOT/firmware/src" \
+  "$ROOT/firmware/src/AnimationEngine.cpp" \
+  "$HERE/test_animation.cpp" \
+  -o "$OUT-animation"
+
+"$OUT-animation"
+
+g++ -std=c++17 -O2 -Wall -Wextra \
   -I "$HERE/mock" -I "$ROOT/firmware/include" -I "$ROOT/firmware/src" \
   "$ROOT/firmware/src/TouchManager.cpp" "$HERE/test_touch.cpp" -o "$OUT-touch"
 
